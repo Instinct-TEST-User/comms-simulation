@@ -1,28 +1,31 @@
-# End-to-End Information Transmission Simulator
+# Information Theory Lab
 
-An interactive Streamlit dashboard for an Information Theory course project. It takes
-text or an image, source-codes it, sends the bits through a simulated noisy channel,
-and shows what a receiver recovers with and without error correction.
+An interactive dashboard for the full transmission chain: source coding (Shannon-Fano or Huffman for text, JPEG for images), Hamming (7,4) channel coding, an AWGN channel, and two receivers that decode the same received bits, one with error correction and one without.
 
-## What the simulator does
+## Start it on Windows
 
-- **Text source coding.** Shannon-Fano and Huffman coding over Unicode text, with
-  symbol probabilities, codewords, entropy, average code length and coding efficiency.
-- **Image source coding.** An educational JPEG-style pipeline written out stage by
-  stage: RGB to YCbCr, 8x8 blocks, DCT, quantization, and Huffman entropy coding, with
-  the intermediate matrices and the reconstructed image shown.
-- **Framing.** The encoded bitstream is wrapped in a frame (magic, metadata, CRC-32)
-  so the receiver is self-contained.
-- **Channel.** BPSK over an additive white Gaussian noise channel at a chosen Eb/N0
-  and seed, with the flipped bit positions shown.
-- **Two receivers on the same received bits.** One decodes the data positions directly
-  with no correction; the other runs Hamming (7,4) syndrome decoding first. Results
-  report whether correction succeeded, failed, or partially succeeded, plus PSNR for
-  images.
+Double-click **Start Project.bat** in this folder. It checks that Python is installed, creates the virtual environment, installs `requirements.txt` on the first run, then starts the dashboard and opens your browser.
+It pauses with a readable message if anything fails; delete the `.venv` folder to reinstall the packages from scratch.
 
-## Layout
+## Other ways to run
+
+- PowerShell, step by step: `docs/INSTALLATION.md`.
+- Tests: `python -m pytest -q`.
+
+## Running it from a terminal
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python -m streamlit run app.py
+```
+
+On Windows the interpreter lives in `.venv\Scripts\python.exe` instead of `.venv/bin/python`. Streamlit prints a local address (usually http://localhost:8501); open it in a browser. `run_lab.sh` and `run_signal.sh` do the same thing with a theme selected.
+
+## What is in the folder
 
 ```text
+Start Project.bat      One-click launcher for Windows
 app.py                 Streamlit dashboard
 theme.py               Visual layer, kept separate from the logic
 infotheory/            Core library
@@ -41,24 +44,6 @@ render_outputs.py      Renders dashboard screenshots and the report figures
 check_limits.py        Timing check for large uploaded images
 run_lab.sh             Launcher for the light look
 run_signal.sh          Launcher for the dark look
-```
-
-## Running it
-
-```bash
-python -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python -m streamlit run app.py
-```
-
-Then open the local address Streamlit prints (usually http://localhost:8501).
-`run_lab.sh` and `run_signal.sh` do the same thing with a theme selected.
-
-## Tests and checks
-
-```bash
-.venv/bin/python -m pytest tests
-.venv/bin/python verify_run.py
 ```
 
 ## Documentation
