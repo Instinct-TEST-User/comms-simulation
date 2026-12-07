@@ -16,7 +16,7 @@ from infotheory.text_codec import TextEncoding, decode_utf8
 
 import theme as visual
 
-ALGORITHMS = {"Shannon-Fano": "shannon-fano", "Huffman": "huffman"}
+ALGORITHMS = {"Shannon-Fano": "shannon-fano", "Shannon": "shannon", "Huffman": "huffman"}
 DIAGNOSTIC_MAX = 4096
 MAX_UPLOAD_IMAGE_PIXELS = 40_000_000
 TEXT_PREVIEW = 4096
@@ -455,7 +455,7 @@ def _show_result(original, result: PipelineResult):
         size = f"Original RGB {original.nbytes:,} bytes · Payload {len(result.source.payload_bits):,} bits"
     else:
         size = f"UTF-8 {result.utf8_byte_count:,} bytes · Payload {len(result.source.encoded_bits):,} bits"
-    st.caption(f"{size} · Frame {len(result.frame_bytes):,} bytes ({result.frame_bit_count:,} bits)")
+    st.caption(f"{size} · Frame {len(result.frame_bytes):,} bytes")
     if isinstance(result.source, EncodedImage):
         _image_diagnostics(
             result.source,

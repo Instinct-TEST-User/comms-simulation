@@ -1,4 +1,4 @@
-"""Lossless Shannon-Fano and Huffman coding of Unicode text."""
+"""Lossless Shannon-Fano, Shannon and Huffman coding of Unicode text."""
 
 from bisect import bisect_left
 from collections import Counter
@@ -16,7 +16,7 @@ from .prefix import (
     validate_prefix_codebook_limits,
 )
 
-type TextAlgorithm = Literal["shannon-fano", "huffman"]
+type TextAlgorithm = Literal["shannon-fano", "huffman", "shannon"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +98,48 @@ def build_shannon_fano_codebook(frequencies: Mapping[str, int]) -> dict[str, str
     return codebook
 
 
+def build_shannon_codebook(frequencies: Mapping[str, int]) -> dict[str, str]:
+    """Shannon code: length ceil(-log2 p), bits from the symbol's cumulative probability.
+
+    Symbols are ordered by decreasing probability, then by code point. Each
+    codeword is the start of the binary expansion of the total probability of
+    the symbols before it. Because the length satisfies 2**-length <= p, the
+    codeword interval never crosses the symbol's own probability interval, so
+    the code is prefix-free. The arithmetic is exact: lengths come from integer
+    comparisons and the bits come from repeated doubling of the remainder.
+    """
+    if any(type(count) is not int or count <= 0 for count in frequencies.values()):
+        raise ValueError("Frequencies must be positive integers.")
+    if not frequencies:
+        return {}
+
+    total = sum(frequencies.values())
+    codebook: dict[str, str] = {}
+    cumulative = 0
+    for symbol in sorted(frequencies, key=lambda symbol: (-frequencies[symbol], symbol)):
+        count = frequencies[symbol]
+        if count == total:
+            # A single symbol carries no information; one bit is used so the
+            # codebook stays a valid prefix code with a nonempty codeword.
+            codebook[symbol] = "0"
+            continue
+        length = 0
+        while (count << length) < total:
+            length += 1
+        remainder = cumulative
+        bits = []
+        for _ in range(length):
+            remainder <<= 1
+            if remainder >= total:
+                bits.append("1")
+                remainder -= total
+            else:
+                bits.append("0")
+        codebook[symbol] = "".join(bits)
+        cumulative += count
+    return codebook
+
+
 def _calculate_statistics(
     frequencies: dict[str, int],
     utf8_size_bytes: int,
@@ -129,6 +171,8 @@ def encode_text(
         build_codebook = build_shannon_fano_codebook
     elif algorithm == "huffman":
         build_codebook = build_huffman_codebook
+    elif algorithm == "shannon":
+        build_codebook = build_shannon_codebook
     else:
         raise ValueError(f"Unknown text coding algorithm: {algorithm!r}.")
 

@@ -173,7 +173,7 @@ class FrameTests(unittest.TestCase):
 
     def test_rejects_invalid_magic_version_codec_flags_and_reserved_byte(self):
         wire = serialize_frame(CodecID.HUFFMAN, _text_metadata("0"), "0", include_crc=False)
-        for offset, value, message in ((0, 0, "magic"), (4, 2, "version"), (5, 4, "codec"),
+        for offset, value, message in ((0, 0, "magic"), (4, 2, "version"), (5, 5, "codec"),
                                        (6, 2, "flags"), (7, 1, "reserved")):
             corrupt = wire[:offset] + bytes([value]) + wire[offset + 1:]
             with self.subTest(offset=offset), self.assertRaisesRegex(FrameError, message):

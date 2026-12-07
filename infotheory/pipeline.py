@@ -328,7 +328,7 @@ def _decode_source_bits(
         codec = CodecID.IMAGE
 
     else:
-        codec = CodecID.SHANNON_FANO if source.algorithm == "shannon-fano" else CodecID.HUFFMAN
+        codec = _CODEC_BY_ALGORITHM[source.algorithm]
     base = ReceptionResult(codec_id=codec, framing_status="not_checked", crc_status="absent")
     try:
         if isinstance(source, EncodedImage):
@@ -423,6 +423,13 @@ def _transmit(
     return PipelineResult(source, frame_bytes, frame_bit_count, eb_n0_db, channel.seed,
                           clean, direct, coded, correction, image_quality=quality)
 
+_CODEC_BY_ALGORITHM = {
+    "shannon-fano": CodecID.SHANNON_FANO,
+    "huffman": CodecID.HUFFMAN,
+    "shannon": CodecID.SHANNON,
+}
+
+
 def transmit_text(
     text: str, algorithm: TextAlgorithm, *, eb_n0_db: float = 0.0,
     seed: int | None = None, zero_noise: bool = False,
@@ -448,7 +455,7 @@ def transmit_text(
         raise ValueError(f"Text exceeds the UTF-8 limit of {max_text_bytes} bytes.")
 
     source = encode_text(text, algorithm)
-    codec = CodecID.SHANNON_FANO if source.algorithm == "shannon-fano" else CodecID.HUFFMAN
+    codec = _CODEC_BY_ALGORITHM[source.algorithm]
     metadata = {"symbol_count": source.symbol_count, "codebook": list(source.codebook.items())}
     data = serialize_frame(codec, metadata, source.encoded_bits, max_frame_bytes=max_frame_bytes)
     result = _transmit(source, data, eb_n0_db=eb_n0_db, seed=seed, zero_noise=zero_noise,
