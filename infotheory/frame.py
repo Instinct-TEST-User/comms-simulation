@@ -36,7 +36,6 @@ class CodecID(IntEnum):
     SHANNON_FANO = 1
     HUFFMAN = 2
     IMAGE = 3
-    SHANNON = 4
 
 
 class FrameError(ValueError):

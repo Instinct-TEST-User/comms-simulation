@@ -3,9 +3,8 @@
 import unittest
 from math import log2
 
-from infotheory.prefix import PrefixDecodeError, PrefixLimits, validate_prefix_codebook
+from infotheory.prefix import PrefixLimits, validate_prefix_codebook
 from infotheory.text_codec import (
-    build_shannon_codebook,
     build_shannon_fano_codebook,
     decode_text,
     decode_utf8,
@@ -16,7 +15,7 @@ from infotheory.text_codec import (
 )
 
 
-ALGORITHMS = ("shannon-fano", "huffman", "shannon")
+ALGORITHMS = ("shannon-fano", "huffman")
 
 
 class ShannonFanoTests(unittest.TestCase):
@@ -68,12 +67,6 @@ class TextCodecTests(unittest.TestCase):
         for algorithm in ("shannon-fano", "huffman"):
             with self.subTest(algorithm=algorithm):
                 self.assertEqual(round_trip_text("abc", algorithm, prefix_limits=limits).decoded_text, "abc")
-        # The Shannon code for three equal symbols needs more trie nodes than
-        # the balanced codes, so it gets its own limit and is rejected below it.
-        shannon_limits = PrefixLimits(max_symbols=3, max_codeword_bits=2, max_trie_nodes=8)
-        self.assertEqual(round_trip_text("abc", "shannon", prefix_limits=shannon_limits).decoded_text, "abc")
-        with self.assertRaises(PrefixDecodeError):
-            round_trip_text("abc", "shannon", prefix_limits=limits)
 
     def test_frequencies_and_probabilities(self):
         frequencies = symbol_frequencies("a\u0628\u0628\n")
@@ -199,44 +192,3 @@ class Utf8Tests(unittest.TestCase):
         for data in (b"\xff", b"\xef\xbb\xbf\xc3", b"\xed\xa0\x80"):
             with self.subTest(data=data), self.assertRaises(UnicodeDecodeError):
                 decode_utf8(data)
-
-
-class ShannonTests(unittest.TestCase):
-    def test_length_is_smallest_that_reaches_the_probability(self):
-        frequencies = {"a": 8, "b": 4, "c": 2, "d": 1, "e": 1}
-        total = sum(frequencies.values())
-        codebook = build_shannon_codebook(frequencies)
-        for symbol, count in frequencies.items():
-            length = len(codebook[symbol])
-            self.assertGreaterEqual(count << length, total)
-            self.assertLess(count << (length - 1), total)
-        validate_prefix_codebook(codebook)
-
-    def test_matches_the_hand_computed_code(self):
-        # Probabilities 1/2, 1/4, 1/8, 1/8 give lengths 1, 2, 3, 3 and the
-        # codewords are the binary expansions of 0, 1/2, 3/4 and 7/8.
-        codebook = build_shannon_codebook({"a": 4, "b": 2, "c": 1, "d": 1})
-        self.assertEqual(codebook, {"a": "0", "b": "10", "c": "110", "d": "111"})
-        validate_prefix_codebook(codebook)
-
-    def test_prefix_free_with_equal_frequencies(self):
-        codebook = build_shannon_codebook({"a": 3, "b": 3, "c": 3, "d": 1})
-        validate_prefix_codebook(codebook)
-
-    def test_single_symbol_uses_one_bit_and_round_trips(self):
-        encoding = encode_text("aaaa", "shannon")
-        self.assertEqual(encoding.codebook, {"a": "0"})
-        self.assertEqual(encoding.encoded_bits, "0000")
-        self.assertEqual(decode_text(encoding.encoded_bits, encoding.codebook, 4), "aaaa")
-
-    def test_empty_text(self):
-        self.assertEqual(build_shannon_codebook({}), {})
-        self.assertEqual(encode_text("", "shannon").encoded_bits, "")
-
-    def test_arabic_and_english_message_round_trips(self):
-        message = "هندسة الاتصالات Information Theory 2026 - Hamming (7,4) demo"
-        self.assertEqual(round_trip_text(message, "shannon").decoded_text, message)
-
-    def test_average_length_is_at_least_entropy(self):
-        statistics = encode_text("abracadabra abracadabra", "shannon").statistics
-        self.assertGreaterEqual(statistics.average_code_length, statistics.entropy)

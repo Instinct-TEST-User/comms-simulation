@@ -426,7 +426,6 @@ def _transmit(
 _CODEC_BY_ALGORITHM = {
     "shannon-fano": CodecID.SHANNON_FANO,
     "huffman": CodecID.HUFFMAN,
-    "shannon": CodecID.SHANNON,
 }
 
 

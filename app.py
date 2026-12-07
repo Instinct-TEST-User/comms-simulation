@@ -16,7 +16,7 @@ from infotheory.text_codec import TextEncoding, decode_utf8
 
 import theme as visual
 
-ALGORITHMS = {"Shannon-Fano": "shannon-fano", "Shannon": "shannon", "Huffman": "huffman"}
+ALGORITHMS = {"Shannon-Fano": "shannon-fano", "Huffman": "huffman"}
 DIAGNOSTIC_MAX = 4096
 MAX_UPLOAD_IMAGE_PIXELS = 40_000_000
 TEXT_PREVIEW = 4096
