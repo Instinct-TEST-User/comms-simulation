@@ -6,14 +6,14 @@ Final project report
 Information Theory  
 December 2026
 
-Implementation checkpoint  
-`d9cb66a31b86059d056dfb414bb18199adb9b55e`
+Code checkpoint  
+`35628ccf26700c724e8d8b9638717e8c586a4c5d`
 
 <!-- page -->
 
 ## Abstract
 
-This project implements an interactive communication simulator for text and images. It combines lossless Shannon-Fano and Huffman coding for Unicode text, an educational JPEG-style image compressor, and a common framed bitstream. The channel uses binary phase-shift keying (BPSK) with additive white Gaussian noise (AWGN). The receiver compares a clean reference, an uncoded noisy reception, and a Hamming (7,4) coded reception. The dashboard exposes intermediate source and channel data, error-correction outcomes, and reconstruction quality. In a reproducible mixed-language text run at 8 dB, the uncoded branch failed its cyclic redundancy check (CRC) after one bit error. The Hamming branch experienced 33 raw errors and recovered the complete frame. On a synthetic image, raising quality from 35 to 85 improved PSNR from 33.29 to 44.09 dB while increasing the source payload from 5,491 to 9,073 bits. All 151 automated tests passed at the documented checkpoint.
+This project implements an interactive communication simulator for text and images. It combines lossless Shannon-Fano and Huffman coding for Unicode text, an educational JPEG-style image compressor, and a common framed bitstream. The channel uses binary phase-shift keying (BPSK) with additive white Gaussian noise (AWGN). The receiver compares a clean reference, an uncoded noisy reception, and a Hamming (7,4) coded reception. The dashboard exposes intermediate source and channel data, error-correction outcomes, and reconstruction quality. In a reproducible mixed-language text run at 5 dB Eb/N0 with seed 1, Huffman coding and the frameless dashboard path, five raw channel errors left one wrong character in the directly decoded text, and Hamming (7,4) corrected it so the coded output matched the input exactly. On a synthetic image, raising quality from 35 to 85 improved PSNR from 33.29 to 44.09 dB while increasing the source payload from 5,491 to 9,073 bits. All 184 automated tests pass on the current build.
 
 ## 1. Objectives and assignment scope
 
@@ -74,7 +74,7 @@ P = Σ nᵢ ℓᵢ             encoded source payload bits
 
 Shannon-Fano sorts symbols by decreasing count, breaking ties by ascending Unicode code point. It partitions each contiguous group into two nonempty groups with the closest total counts. Cumulative counts locate the boundary, and the earliest boundary wins a tie. The left and right groups receive prefixes 0 and 1, and the split recurses.
 
-Huffman combines the two least frequent nodes until a tree remains. Ties use the smallest symbol in each subtree and then creation order. The first node removed from the priority queue receives edge 0. This bottom-up tree minimizes the weighted length of a binary prefix code for the supplied counts under the usual Huffman model [4]. Shannon-Fano and Huffman can produce different codeword lengths and can also tie.
+Huffman combines the two least frequent nodes until a tree remains. Ties use the smallest symbol in each subtree and then creation order. The first node removed from the priority queue receives edge 0. This bottom-up tree minimizes the weighted length of a binary prefix code for the supplied counts under the usual Huffman model [4]. Shannon-Fano and Huffman can produce different codeword lengths and can also tie. A third coder, Shannon coding proper, is offered alongside them: symbols are ordered by decreasing probability, each codeword length is the ceiling of -log2 of its probability, and the codeword is taken from the binary expansion of the symbol's cumulative probability, so the requirement's wording is covered directly.
 
 The shared incremental prefix decoder builds a validated trie from the received codebook. It rejects duplicate or overlapping codewords, invalid prefixes, incomplete codewords and excess symbols. Text decoding enforces the declared original code-point count. Empty input uses an empty codebook and payload, with H, L and η unavailable. A one-symbol alphabet uses codeword 0 with H = 0 and L = 1.
 
@@ -235,9 +235,9 @@ If there are no raw errors, the status is “no channel errors.” If raw errors
 
 The Streamlit form accepts typed text, a strict UTF-8 file, or a PNG/JPEG upload. Controls select the text coder, image quality, Eᵦ/N₀, seed, zero-noise mode and the diagnostic limit. Submit runs the simulation. The session retains the last result so selecting another plotted path or JPEG block does not repeat the simulation.
 
-The interface displays the original input alongside the clean, direct and coded results. It labels framing, CRC and source-decoding outcomes per path. Expandable sections provide the symbol table, selected YCbCr block and transform matrices, waveform traces and decision threshold, and Hamming block syndromes and attempted flips. Bounded lists are labelled when truncated, and aggregate counts still cover the whole run.
+The interface displays the input next to the direct and Hamming-corrected decodes of the same received bits, so the comparison isolates the effect of error correction. Expandable sections provide the symbol table, selected YCbCr block and transform matrices, waveform traces and decision threshold, and Hamming block syndromes and attempted flips. Bounded lists are labelled when truncated, and aggregate counts still cover the whole run.
 
-![Figure 2. Live dashboard for the Huffman text run at 8 dB and seed 0. The direct path fails CRC, while the coded path recovers the message.](figures/dashboard-text.png)
+![Figure 2. Live dashboard for the Huffman text run at 5 dB and seed 1 on the frameless demo path. Three panels show the input, the direct decode with one wrong character marked in red, and the Hamming-corrected output, which matches the input.](figures/dashboard-text.png)
 
 <!-- page -->
 
@@ -253,14 +253,14 @@ The image quality panel separates clean source distortion from the additional di
 
 ### 10.1 Text over a noisy channel
 
-The input was “Information Theory | رسالة اختبار” encoded with Huffman. The logical frame contained 3,152 bits, including 144 source payload bits from 44 UTF-8 bytes. This experiment used 8 dB Eᵦ/N₀, seed 0, and ordinary Gaussian noise. Clean and Hamming-coded reconstruction both returned “Information Theory | رسالة اختبار”. The direct receiver reported “Frame CRC-32 mismatch.” and withheld the decoded text.
+The input was “Information Theory | رسالة اختبار”, 44 UTF-8 bytes, encoded with Huffman into a 144-bit source payload. The run used 5 dB Eᵦ/N₀, seed 1, ordinary Gaussian noise, and the dashboard's frameless demo path, which transmits the payload bits without the frame wrapper: Hamming (7,4) expands the 144 payload bits to 252 transmitted bits. The size caption also shows the 394-byte serialized frame for reference.
 
-| Path | Rate | Channel bits | σ | Raw errors | Raw BER | Final frame BER | CRC |
-|---|---:|---:|---:|---:|---:|---:|---|
-| Direct | 1 | 3,152 | 0.281504 | 1 | 0.0003173 | 0.0003173 | Failed |
-| Hamming | 4/7 | 5,516 | 0.372395 | 33 | 0.0059826 | 0 | Passed |
+| Path | Transmitted bits | Channel errors | Channel BER | Data errors after reception | Data BER | Decoded output |
+|---|---:|---:|---:|---:|---:|---|
+| Direct | 252 | 5 | 0.01984 | 1 | 0.006944 | `Informatiرn Theory | رسالة اختبار` |
+| Hamming | 252 | 5 | 0.01984 | 0 | 0 | `Information Theory | رسالة اختبار` |
 
-The coded branch had 22 erroneous data positions before correction, giving a pre-correction Frame BER of 0.006980, and 11 erroneous parity positions. All 22 data errors were corrected. No residual or newly introduced data errors remained. This individual run illustrates why raw channel error counts and final frame recovery measure different things. It does not establish a general BER advantage for either branch from a single trial.
+Both receivers read the same 252 received bits, so the channel columns are identical; only the decoding differs. Hamming correction changed one data position, left no remaining and no newly introduced data errors, and reported four erroneous parity positions, giving the status “succeeded”. The single wrong character in the direct output is the whole visible difference, which is what a single-bit error does to a prefix-coded string. This individual run illustrates why a raw channel error count and a decoded-output comparison measure different things. It does not establish a general BER advantage for either branch from a single trial.
 
 ### 10.2 Image quality and bit budget
 
@@ -280,17 +280,17 @@ The original pixel at that coordinate is (96, 96, 160). For all three qualities 
 
 ### 11.1 Test methodology and execution
 
-The test suite combines deterministic unit tests, seeded statistical checks, integrated channel cases and Streamlit widget tests. The command `python -B -m unittest discover -s tests -v` ran **151 tests in 2.541 seconds**, with zero failures and zero errors, using the project virtual environment at the documented checkpoint.
+The test suite combines deterministic unit tests, seeded statistical checks, integrated channel cases and Streamlit widget tests. The command `python -B -m unittest discover -s tests` ran **184 tests in 2.1 seconds**, with zero failures and zero errors, using the project virtual environment.
 
 | Test area | Cases | Representative evidence |
 |---|---:|---|
-| Prefix and text | 38 | Unicode round trips, grouping ties, malformed prefixes, Huffman weighted length |
+| Prefix and text | 45 | Unicode round trips, grouping ties, malformed prefixes, Huffman weighted length, Shannon length rule and prefix-freeness |
 | Frame | 24 | Layout, CRC, metadata, padding and size limits |
 | Hamming | 15 | All 16 data words and all single-bit error positions, plus miscorrection |
 | AWGN | 19 | Mapping, decision boundary, seeded replay, Gaussian variance and uncoded BER |
 | Image codec | 16 | DCT inversion, quantization ties, RLE and 1,152-run boundary |
-| Pipeline | 24 | Correction outcomes, CRC independence, source reconstruction and diagnostics |
-| Dashboard | 15 | Actual Streamlit forms and uploads, EXIF, transparency, failure and truncation display |
+| Pipeline and preview | 49 | Correction outcomes, CRC independence, source reconstruction, diagnostics, damaged-frame preview |
+| Dashboard | 16 | Actual Streamlit forms and uploads, EXIF, transparency, failure and truncation display |
 
 ### 11.2 Limitations and future work
 
@@ -298,7 +298,7 @@ The frame assumes known burst boundaries. Hamming (7,4) corrects at most one bit
 
 ### 11.3 Items requiring instructor confirmation
 
-1. **Text coding terminology.** Page 1 requests “Shannon coding.” The team implemented Shannon-Fano as documented in the project brief. Shannon-Fano recursively partitions symbol counts, while a conventional Shannon code assigns lengths from ⌈−log₂(pᵢ)⌉. Instructor confirmation is required that Shannon-Fano satisfies the assignment.
+1. **Text coding terminology.** Page 1 requests “Shannon coding.” The coder selector offers Shannon coding proper, Shannon-Fano and Huffman, so the requirement is covered directly. Shannon assigns each length ⌈−log₂(pᵢ)⌉ and takes the codeword from the symbol's cumulative probability; Shannon-Fano recursively partitions symbol counts and remains the default. On the demonstration message Shannon-Fano and Huffman both produce a 289-bit payload and Shannon produces 295; the Section 3 example shows a case where the first two differ. No confirmation is needed for the terminology; the choice of default is the team's.
 2. **Comparison topology.** The flowchart on page 3 branches after a common “Received Bits” node. This implementation compares independent uncoded and Hamming-coded transmissions of the same logical frame at equal target Eᵦ/N₀. Instructor confirmation is required that this controlled comparison satisfies the diagram's intended treatment of the same received bits.
 
 <!-- page -->
@@ -319,7 +319,7 @@ Reuse the existing virtual environment if it is already available. Open the loca
 
 ## 13. Conclusion
 
-The project demonstrates the distinct effects of lossless text coding, lossy image coding, channel noise and error correction in a single interactive system. The measured examples show a payload-size difference between Shannon-Fano and Huffman, a quality-versus-size trade-off for images, and a reproducible run where Hamming recovered a frame that direct reception could not validate. The 151 passing tests support the implemented conventions. The two instructor confirmations in Section 11.3 govern how the implementation should be assessed against the assignment's wording and diagram.
+The project demonstrates the distinct effects of lossless text coding, lossy image coding, channel noise and error correction in a single interactive system. The measured examples show a payload-size difference between Shannon-Fano and Huffman, a quality-versus-size trade-off for images, and a reproducible run where Hamming corrected the one character the direct decode got wrong. The 184 passing tests support the implemented conventions. The instructor confirmation requested in Section 11.3 governs how the implementation should be assessed against the assignment's diagram.
 
 ## References
 
@@ -331,4 +331,4 @@ The project demonstrates the distinct effects of lossless text coding, lossy ima
 
 [4] Information Theory course material, Group B. `references/Lecture 6-7_final_version_Info.pdf`. Huffman worked example used by the prefix-code tests.
 
-[5] Information Theory Project. Source code, test suite and dependency manifest at checkpoint `d9cb66a31b86059d056dfb414bb18199adb9b55e`.
+[5] Information Theory Project. Source code, test suite and dependency manifest at code checkpoint `35628ccf26700c724e8d8b9638717e8c586a4c5d`.
