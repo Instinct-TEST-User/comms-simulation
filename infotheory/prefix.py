@@ -72,8 +72,9 @@ def build_huffman_codebook[Symbol](
     Use natural symbol order by default. For symbols without a natural order,
     supply a key that returns mutually orderable values. Merge by frequency,
     smallest subtree key, then node creation order. Create leaves with equal
-    keys in input mapping order. Assign 0 to the first child popped. An empty
-    alphabet yields an empty codebook and a singleton uses codeword 0.
+    keys in input mapping order. Assign 0 to the larger subtree, and keep the
+    first child popped on 0 when the two counts are equal. An empty alphabet
+    yields an empty codebook and a singleton uses codeword 0.
     """
     if any(type(count) is not int or count <= 0 for count in frequencies.values()):
         raise ValueError("Frequencies must be positive integers.")
@@ -109,11 +110,16 @@ def build_huffman_codebook[Symbol](
     while len(heap) > 1:
         first_count, first_rank, _, first = heappop(heap)
         second_count, second_rank, _, second = heappop(heap)
+        branch = (
+            _HuffmanBranch(first, second)
+            if first_count == second_count
+            else _HuffmanBranch(second, first)
+        )
         heappush(heap, (
             first_count + second_count,
             min(first_rank, second_rank),
             creation_order,
-            _HuffmanBranch(first, second),
+            branch,
         ))
         creation_order += 1
 
