@@ -7,10 +7,13 @@ An interactive dashboard for the full transmission chain: source coding (Shannon
 Double-click **Start Project.bat** in this folder. It checks that Python is installed, creates the virtual environment, installs `requirements.txt` on the first run, then starts the dashboard and opens your browser.
 It pauses with a readable message if anything fails; delete the `.venv` folder to reinstall the packages from scratch.
 
+## Start it on macOS or Linux
+
+`./run_lab.sh` in this folder starts the same dashboard. It runs from the `.venv` environment, so create that once first with the commands under "Running it from a terminal" below.
+
 ## Other ways to run
 
 - PowerShell, step by step: `docs/INSTALLATION.md`.
-- The launcher scripts `run_lab.sh` and `run_signal.sh` start the same dashboard with a theme selected.
 - Tests: `python -m pytest -q`.
 
 ## Running it from a terminal
@@ -27,6 +30,7 @@ On Windows the interpreter lives in `.venv\Scripts\python.exe` instead of `.venv
 
 ```text
 Start Project.bat      One-click launcher for Windows
+run_lab.sh             Shell launcher for macOS and Linux
 app.py                 Streamlit dashboard
 theme.py               Visual layer, kept separate from the logic
 infotheory/            Core library
@@ -43,8 +47,6 @@ references/            Reference notes for the project (see below)
 verify_run.py          Reproducible text run across several Eb/N0 values
 render_outputs.py      Renders dashboard screenshots and the report figures
 check_limits.py        Timing check for large uploaded images
-run_lab.sh             Launcher for the light look
-run_signal.sh          Launcher for the dark look
 ```
 
 ## Documentation
