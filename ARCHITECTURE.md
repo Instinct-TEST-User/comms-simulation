@@ -51,9 +51,10 @@ distortion from channel damage.
 
 **UI boundary.** app.py is the only presentation file. It imports the simulation
 from infotheory/ and never the other way round: infotheory/ knows nothing about
-Streamlit. A second visual version (a different layout or look for a second team)
-is made by replacing app.py alone, keeping transmit_text, transmit_image,
-PipelineResult and the diagnostics dataclasses unchanged.
+Streamlit. The look lives in theme.py: the stylesheet and the masthead, and
+nothing else. A different layout or a different look is made in app.py and
+theme.py without touching transmit_text, transmit_image, PipelineResult or the
+diagnostics dataclasses.
 
 ## 2. Text source coding
 

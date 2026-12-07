@@ -10,18 +10,7 @@ widgets match: paper white, ink text, a single deep teal accent.
 
 from __future__ import annotations
 
-import os
-from dataclasses import dataclass
-
 import streamlit as st
-
-
-@dataclass(frozen=True, slots=True)
-class Theme:
-    key: str
-    label: str
-    masthead: str
-    css: str
 
 
 _CSS = """
@@ -133,17 +122,6 @@ _MASTHEAD = """
 </header>
 """
 
-THEMES: dict[str, Theme] = {
-    "lab": Theme("lab", "Lab", _MASTHEAD, _CSS),
-}
-DEFAULT_THEME = "lab"
-
-
-def current() -> Theme:
-    """The theme this build runs with."""
-    return THEMES.get(os.environ.get("IT_THEME", DEFAULT_THEME).strip().lower(), THEMES[DEFAULT_THEME])
-
-
-def apply(theme: Theme) -> None:
-    """Inject the theme's stylesheet and masthead. No logic lives here."""
-    st.html(f"<style>{theme.css}</style>{theme.masthead}")
+def apply() -> None:
+    """Inject the stylesheet and masthead. No simulation logic lives here."""
+    st.html(f"<style>{_CSS}</style>{_MASTHEAD}")

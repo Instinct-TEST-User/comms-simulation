@@ -104,7 +104,7 @@ def _seed(value):
 
 
 def _style():
-    visual.apply(visual.current())
+    visual.apply()
 
 
 def _input_form():

@@ -1,3 +1,4 @@
 #!/usr/bin/env sh
-# Light "Lab" look. Same logic and layout as run_signal.sh; only the theme layer differs.
-IT_THEME=lab exec .venv/bin/python -m streamlit run app.py "$@"
+# Start the dashboard on the default Streamlit port (8501). Extra arguments are
+# passed straight to Streamlit, so this also works for a different port.
+exec .venv/bin/python -m streamlit run app.py "$@"
