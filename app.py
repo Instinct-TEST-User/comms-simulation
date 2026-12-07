@@ -216,7 +216,7 @@ def _source_bits(source):
 
 def _bitstream(result):
     bits = _source_bits(result.source)
-    st.markdown("**Encoded bitstream**")
+    st.subheader("Encoded bitstream")
     st.html(_bit_window(bits))
     st.caption(f"Source payload {len(bits):,} bits · showing the first {min(len(bits), BIT_WINDOW):,}. "
                "Hamming (7,4) coding expands this 7/4 before transmission.")
@@ -224,7 +224,7 @@ def _bitstream(result):
 
 def _received_bits(result):
     wave = result.direct.channel
-    st.markdown("**Received bits**")
+    st.subheader("Received bits")
     st.html(_bit_window(wave.received_bits, wave.error_positions))
     st.caption(f"{wave.error_count:,} of {wave.transmitted_bit_count:,} transmitted bits flipped "
                f"(raw BER {_number(wave.ber)}) · red marks a flipped bit · showing the first "
@@ -279,7 +279,7 @@ def _measurements(result):
                "the last two columns show what each one ends up with.")
     _received_bits(result)
     correction = result.correction
-    st.markdown(f"**Hamming correction · {correction.status}**")
+    st.subheader(f"Hamming correction · {correction.status}")
     for column, (label, value) in zip(st.columns(4), (
         ("Corrected data bits", correction.corrected_data_bits),
         ("Remaining data errors", correction.remaining_data_errors),
@@ -291,7 +291,7 @@ def _measurements(result):
 
     if result.image_quality is not None:
         quality = result.image_quality
-        st.markdown("**Image quality**")
+        st.subheader("Image quality")
         st.dataframe([
             {"Comparison": name, "RGB MSE": _number(pair[0] if pair is not None else None),
              "PSNR (dB)": _number(pair[1] if pair is not None else None)}
@@ -346,7 +346,7 @@ def _image_diagnostics(source, clean=None, clean_quality=None):
     left.dataframe(np.asarray(tables[0]), hide_index=True)
     right.markdown("**Quantization table · chroma**")
     right.dataframe(np.asarray(tables[1]), hide_index=True)
-    st.markdown("**Size at each stage**")
+    st.subheader("Size at each stage")
     st.dataframe([
         {"Stage": "Original RGB", "What it holds": f"{width}×{height} pixels, 24 bits each",
          "Bits": stats["rgb_bits"]},
@@ -360,7 +360,7 @@ def _image_diagnostics(source, clean=None, clean_quality=None):
     st.caption(f"Payload is {stats['payload_ratio']:.2f}x smaller than the raw RGB bits.")
 
     if clean is not None:
-        st.markdown("**JPEG round trip, before any channel noise**")
+        st.subheader("JPEG round trip, before any channel noise")
         caption = ("What the JPEG stage alone produced from the uploaded image. Any difference from the "
                    "original comes from quantization, not from the channel.")
         if clean_quality is not None and not isinf(clean_quality[1]):
@@ -368,7 +368,7 @@ def _image_diagnostics(source, clean=None, clean_quality=None):
         st.caption(caption)
         st.image(np.asarray(clean), clamp=True, width=680)
 
-    st.markdown("**One block, stage by stage**")
+    st.subheader("One block, stage by stage")
     component, row, column = st.columns(3)
     channel = component.selectbox("Component", ("Y", "Cb", "Cr"))
     rows, columns = (height + 7) // 8, (width + 7) // 8
@@ -386,9 +386,9 @@ def _image_diagnostics(source, clean=None, clean_quality=None):
         for panel, (label, matrix) in zip(st.columns(len(labels)), labels):
             panel.markdown(f"**{label}**")
             panel.dataframe(np.round(matrix, 3), hide_index=True)
-    st.markdown("**Zigzag order**")
+    st.subheader("Zigzag order")
     st.code(" ".join(map(str, block["zigzag"])), language=None)
-    st.markdown("**RLE and Huffman codes for this block**")
+    st.subheader("RLE and Huffman codes for this block")
     st.dataframe([
         {"Run count": count, "Coefficient": value, "Codeword": word}
         for (count, value), word in zip(block["runs"], block["words"])
