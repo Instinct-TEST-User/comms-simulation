@@ -1,6 +1,6 @@
 """Independent parity, error, and stream tests for Hamming (7,4)."""
 
-from itertools import product
+from itertools import combinations, product
 import unittest
 
 from infotheory.frame import (
@@ -10,7 +10,8 @@ from infotheory.frame import (
     parse_frame,
     serialize_frame,
 )
-from infotheory.hamming import calculate_syndrome, decode_bits, decode_block, encode_bits, encode_block
+from infotheory.hamming import (calculate_syndrome, decode_bits, decode_bits_without_correction,
+                               decode_block, encode_bits, encode_block)
 
 
 def _flip(bits, *positions):
@@ -81,9 +82,10 @@ class HammingBlockTests(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, "exactly 4"):
                 encode_block(data)
         for operation in (decode_block, calculate_syndrome):
-            for received in ("", "101010", "10101010"):
+            # Eight-bit blocks are the extended code, so only other widths are invalid.
+            for received in ("", "101010", "101010101"):
                 with self.subTest(operation=operation.__name__, received=received):
-                    with self.assertRaisesRegex(ValueError, "exactly 7"):
+                    with self.assertRaisesRegex(ValueError, "exactly 7 or 8"):
                         operation(received)
 
     def test_public_apis_reject_invalid_bit_values(self):
@@ -179,3 +181,69 @@ class HammingStreamTests(unittest.TestCase):
         self.assertEqual(frame.payload_bits, "010")
         self.assertEqual(frame.metadata, {"symbol_count": 3, "codebook": [["A", "0"], ["B", "1"]]})
         self.assertEqual(frame.crc_status, "passed")
+
+class ExtendedHammingBlockTests(unittest.TestCase):
+    """Hamming (8,4): single-error correction plus double-error detection."""
+
+    def test_codewords_are_the_seven_bit_words_plus_overall_parity(self):
+        for data in map("".join, product("01", repeat=4)):
+            with self.subTest(data=data):
+                codeword = encode_block(data, mode="8,4")
+                self.assertEqual(len(codeword), 8)
+                self.assertEqual(codeword[:7], encode_block(data))
+                self.assertEqual(sum(map(int, codeword)) % 2, 0)
+                self.assertEqual(decode_block(codeword).data_bits, data)
+                self.assertFalse(decode_block(codeword).error_indicated)
+
+    def test_every_single_bit_error_is_corrected(self):
+        for data in map("".join, product("01", repeat=4)):
+            codeword = encode_block(data, mode="8,4")
+            for position in range(1, 9):
+                with self.subTest(data=data, position=position):
+                    received = _flip(codeword, position)
+                    result = decode_block(received)
+                    self.assertTrue(result.error_indicated)
+                    self.assertFalse(result.detected_uncorrectable)
+                    self.assertEqual(result.corrected_codeword, codeword)
+                    self.assertEqual(result.corrected_bit_position, position)
+                    self.assertEqual(result.data_bits, data)
+
+    def test_every_double_error_is_detected_and_left_uncorrected(self):
+        for data in map("".join, product("01", repeat=4)):
+            codeword = encode_block(data, mode="8,4")
+            for first, second in combinations(range(1, 9), 2):
+                with self.subTest(data=data, positions=(first, second)):
+                    received = _flip(codeword, first, second)
+                    result = decode_block(received)
+                    self.assertTrue(result.detected_uncorrectable)
+                    self.assertTrue(result.error_indicated)
+                    self.assertIsNone(result.corrected_bit_position)
+                    self.assertEqual(result.corrected_codeword, received)
+
+    def test_stream_round_trip_and_padding(self):
+        for length in (0, 1, 4, 5, 13, 64):
+            bits = "".join(str(index % 2) for index in range(length))
+            encoded = encode_bits(bits, mode="8,4")
+            self.assertEqual(len(encoded.encoded_bits), 8 * ((length + 3) // 4))
+            decoding = decode_bits(encoded.encoded_bits, length, mode="8,4")
+            self.assertEqual(decoding.data_bits, bits)
+            self.assertEqual(decoding.indicated_block_count, 0)
+            self.assertEqual(decoding.detected_uncorrectable_blocks, 0)
+            self.assertEqual(decode_bits_without_correction(encoded.encoded_bits, length, mode="8,4"), bits)
+
+    def test_stream_counts_detected_blocks(self):
+        encoded = encode_bits("0110" * 3, mode="8,4")
+        bits = list(encoded.encoded_bits)
+        for index in (9, 10):
+            bits[index] = "1" if bits[index] == "0" else "0"
+        decoding = decode_bits("".join(bits), 12, mode="8,4")
+        self.assertEqual(decoding.detected_uncorrectable_blocks, 1)
+        self.assertEqual(decoding.indicated_block_count, 1)
+
+    def test_rejects_unknown_mode_and_wrong_block_widths(self):
+        with self.assertRaises(ValueError):
+            encode_bits("1010", mode="6,3")
+        with self.assertRaises(ValueError):
+            decode_bits("0" * 7, 4, mode="8,4")
+        with self.assertRaises(ValueError):
+            decode_block("0" * 9)

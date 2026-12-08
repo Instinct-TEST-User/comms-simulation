@@ -17,6 +17,9 @@ from .prefix import DEFAULT_PREFIX_LIMITS, PrefixDecodeError, PrefixLimits, vali
 
 MAGIC = b"ITF1"
 VERSION = 1
+MAGIC_V2 = b"ITF2"
+VERSION_V2 = 2
+_FORMATS = {(MAGIC, VERSION), (MAGIC_V2, VERSION_V2)}
 DEFAULT_MAX_FRAME_BYTES = 2 * 1024 * 1024
 DEFAULT_MAX_IMAGE_PIXELS = 2_000_000
 
@@ -197,19 +200,47 @@ def _valid_quantization_table(value: object) -> bool:
     )
 
 
+def _dc_size_symbol(value: object) -> int:
+    """Version 2 DC symbol: the JPEG size category of the difference."""
+    if type(value) is not int or not 0 <= value <= 11:
+        raise FrameError("A version 2 DC symbol must be a size category from 0 to 11.")
+    return value
+
+
+def _ac_symbol(value: object) -> tuple[int, int]:
+    """Version 2 AC symbol: (zero run, size category)."""
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise FrameError("A version 2 AC symbol must be a run/size pair.")
+    run, size = value
+    if type(run) is not int or not 0 <= run <= 15:
+        raise FrameError("An AC symbol requires a zero run from 0 to 15.")
+    if type(size) is not int or not 0 <= size <= 10:
+        raise FrameError("An AC symbol requires a size category from 0 to 10.")
+    return run, size
+
+
 def _validate_metadata(
     codec: CodecID,
     metadata: object,
     payload_length: int,
     max_image_pixels: int,
     prefix_limits: PrefixLimits,
+    version: int = VERSION,
 ) -> None:
     if not isinstance(metadata, dict):
         raise FrameError("Frame metadata must be a JSON object.")
 
     if codec == CodecID.IMAGE:
-        if metadata.keys() != {"width", "height", "quantization_tables", "codebook"}:
-            raise FrameError("Image metadata requires width, height, quantization_tables and codebook.")
+        if version == VERSION:
+            if metadata.keys() != {"width", "height", "quantization_tables", "codebook"}:
+                raise FrameError("Image metadata requires width, height, quantization_tables and codebook.")
+        else:
+            if metadata.keys() != {"width", "height", "quantization_tables", "dc_predictor",
+                                   "dc_codebook", "ac_codebook"}:
+                raise FrameError("Version 2 image metadata requires width, height, quantization_tables, "
+                                 "dc_predictor, dc_codebook and ac_codebook.")
+            if metadata["dc_predictor"] not in ("prev", "above"):
+                raise FrameError("dc_predictor must be prev or above.")
         width, height = metadata["width"], metadata["height"]
         _check_limit(width, "Image width")
         _check_limit(height, "Image height")
@@ -223,7 +254,13 @@ def _validate_metadata(
             raise FrameError("Image metadata requires two 8x8 quantization tables with values from 1 to 255.")
         if payload_length == 0:
             raise FrameError("Image payload must not be empty.")
-        _validate_codebook(metadata["codebook"], _run_symbol, payload_length, prefix_limits)
+        if version == VERSION:
+            _validate_codebook(metadata["codebook"], _run_symbol, payload_length, prefix_limits)
+        else:
+            _validate_codebook(metadata["dc_codebook"], _dc_size_symbol, payload_length, prefix_limits)
+            _validate_codebook(metadata["ac_codebook"], _ac_symbol, payload_length, prefix_limits)
+            if (0, 0) not in {tuple(entry[0]) for entry in metadata["ac_codebook"]}:
+                raise FrameError("A version 2 AC codebook requires the end-of-block symbol (0, 0).")
         return
 
     if metadata.keys() != {"symbol_count", "codebook"}:
@@ -265,6 +302,7 @@ def serialize_frame(
     metadata: dict[str, object],
     payload_bits: str,
     *,
+    version: int = VERSION,
     include_crc: bool = True,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
     max_image_pixels: int = DEFAULT_MAX_IMAGE_PIXELS,
@@ -281,9 +319,12 @@ def serialize_frame(
     payload_length = len(payload_bits)
     if payload_length > _UINT32_MAX:
         raise FrameError("Payload bit length does not fit in the header.")
+    magic = {VERSION: MAGIC, VERSION_V2: MAGIC_V2}.get(version)
+    if magic is None:
+        raise FrameError("Unsupported frame version.")
     base_size = _HEADER.size + _byte_count(payload_length) + (_CRC.size if include_crc else 0)
     _check_frame_size(base_size, max_frame_bytes)
-    _validate_metadata(codec, metadata, payload_length, max_image_pixels, prefix_limits)
+    _validate_metadata(codec, metadata, payload_length, max_image_pixels, prefix_limits, version)
     try:
         metadata_bytes = json.dumps(
             metadata, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
@@ -295,7 +336,7 @@ def serialize_frame(
     _check_frame_size(base_size + len(metadata_bytes), max_frame_bytes)
 
     flags = _CRC_FLAG if include_crc else 0
-    header = _HEADER.pack(MAGIC, VERSION, codec, flags, 0, len(metadata_bytes), payload_length)
+    header = _HEADER.pack(magic, version, codec, flags, 0, len(metadata_bytes), payload_length)
     body = header + metadata_bytes + pack_payload_bits(payload_bits)
     return body + _CRC.pack(crc32(body)) if include_crc else body
 
@@ -317,9 +358,9 @@ def parse_frame(
         raise FrameError("Truncated frame header.")
 
     magic, version, raw_codec, flags, reserved, metadata_size, payload_length = _HEADER.unpack_from(data)
-    if magic != MAGIC:
+    if magic not in (MAGIC, MAGIC_V2):
         raise FrameError("Invalid frame magic.")
-    if version != VERSION:
+    if (magic, version) not in _FORMATS:
         raise FrameError("Unsupported frame version.")
     codec = _codec_id(raw_codec)
     if flags & ~_CRC_FLAG or reserved != 0:
@@ -337,7 +378,7 @@ def parse_frame(
     crc_status = "passed" if has_crc else "absent"
     try:
         metadata = _read_metadata(data[_HEADER.size:payload_start])
-        _validate_metadata(codec, metadata, payload_length, max_image_pixels, prefix_limits)
+        _validate_metadata(codec, metadata, payload_length, max_image_pixels, prefix_limits, version)
         payload = unpack_payload_bits(data[payload_start:payload_end], payload_length)
     except FrameError as error:
         error.crc_status = crc_status
@@ -404,10 +445,10 @@ def parse_frame_lenient(
 
     magic, version, raw_codec, flags, reserved, metadata_size, payload_length = _HEADER.unpack_from(data)
     warnings = []
-    if magic != MAGIC:
+    if magic not in (MAGIC, MAGIC_V2):
         warnings.append("The frame magic bytes are damaged.")
-    if version != VERSION:
-        warnings.append(f"The frame version byte reads {version}, not {VERSION}.")
+    if (magic, version) not in _FORMATS:
+        warnings.append(f"The frame version byte reads {version}, not 1 or 2.")
     if flags & ~_CRC_FLAG:
         warnings.append("The frame flag bits are damaged.")
     if reserved != 0:
@@ -431,13 +472,18 @@ def parse_frame_lenient(
         expected_size = payload_end + (_CRC.size if has_crc else 0)
         if payload_start > len(data) or expected_size != len(data):
             continue
-        try:
-            metadata = _read_metadata(data[_HEADER.size:payload_start])
-            codec = declared_codec
-            if codec is None:
-                codec = _infer_codec(metadata)
-            _validate_metadata(codec, metadata, length, max_image_pixels, prefix_limits)
-        except FrameError:
+        metadata = None
+        for candidate in ((version,) if version in (VERSION, VERSION_V2) else (VERSION, VERSION_V2)):
+            try:
+                metadata = _read_metadata(data[_HEADER.size:payload_start])
+                codec = declared_codec
+                if codec is None:
+                    codec = _infer_codec(metadata)
+                _validate_metadata(codec, metadata, length, max_image_pixels, prefix_limits, candidate)
+                break
+            except FrameError:
+                metadata = None
+        if metadata is None:
             continue
         if from_scan:
             warnings.append("The header sizes are damaged, so the layout was found by scanning.")

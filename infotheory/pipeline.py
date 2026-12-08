@@ -27,7 +27,8 @@ DEFAULT_HAMMING_DIAGNOSTIC_LIMIT = 256
 
 type Output = str | np.ndarray
 type Quality = tuple[float, float]
-type CorrectionStatus = Literal["no channel errors", "succeeded", "partially succeeded", "failed"]
+type CorrectionStatus = Literal["no channel errors", "succeeded", "partially succeeded",
+                                "detected but not corrected", "failed"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +65,7 @@ class CorrectionStatistics:
     remaining_data_error_positions: tuple[int, ...] = ()
     newly_introduced_data_error_positions: tuple[int, ...] = ()
     parity_error_positions: tuple[int, ...] = ()
+    detected_uncorrectable_blocks: int = 0
 
     @property
     def remaining_positions_truncated(self) -> bool:
@@ -214,7 +216,7 @@ def _decode_frame(
 
 
 def receive_bits(
-    bits: str, *, coded: bool = False,
+    bits: str, *, coded: bool = False, hamming_mode: str = "7,4",
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
     max_image_pixels: int = DEFAULT_MAX_IMAGE_PIXELS,
     hamming_diagnostic_limit: int = DEFAULT_HAMMING_DIAGNOSTIC_LIMIT,
@@ -230,13 +232,14 @@ def receive_bits(
 
     hamming = None
     if coded:
-        if not isinstance(bits, str) or len(bits) % 14:
-            return ReceptionResult(error="Coded burst must contain 14 bits per frame byte.")
-        frame_byte_count = len(bits) // 14
+        burst_bits = 2 * (7 if hamming_mode == "7,4" else 8)
+        if not isinstance(bits, str) or len(bits) % burst_bits:
+            return ReceptionResult(error=f"Coded burst must contain {burst_bits} bits per frame byte.")
+        frame_byte_count = len(bits) // burst_bits
         if frame_byte_count > max_frame_bytes:
             return ReceptionResult(error=f"Coded burst exceeds the frame limit of {max_frame_bytes} bytes.")
         try:
-            hamming = decode_bits(bits, 8 * frame_byte_count,
+            hamming = decode_bits(bits, 8 * frame_byte_count, mode=hamming_mode,
                                   max_diagnostic_blocks=hamming_diagnostic_limit)
         except HammingInputError as error:
             return ReceptionResult(error=str(error))
@@ -258,22 +261,24 @@ def _bit_array(bits: str) -> np.ndarray:
 
 def _measure_correction(
     original: str, transmitted: str, channel: AWGNResult, recovered: str, diagnostic_limit: int,
+    *, mode: str = "7,4", detected_uncorrectable: int = 0,
 ) -> CorrectionStatistics:
     received = channel.received_bits
+    width = 7 if mode == "7,4" else 8
     n = len(original)
-    if (len(received) % 7 or len(transmitted) != len(received) or len(recovered) != n
-            or len(received) // 7 != (n + 3) // 4):
+    if (len(received) % width or len(transmitted) != len(received) or len(recovered) != n
+            or len(received) // width != (n + 3) // 4):
         raise ValueError("Original, transmitted, received and recovered bit lengths are inconsistent.")
-    blocks = len(received) // 7
-    sent_cw = _bit_array(transmitted).reshape(blocks, 7)
-    got_cw = _bit_array(received).reshape(blocks, 7)
+    blocks = len(received) // width
+    sent_cw = _bit_array(transmitted).reshape(blocks, width)
+    got_cw = _bit_array(received).reshape(blocks, width)
     orig = _bit_array(original)
     rec = _bit_array(recovered)
 
     # Data offsets d1..d4 are 2, 4, 5, 6; the final codeword's padding is cut by [:n].
     rx_data = got_cw[:, [2, 4, 5, 6]].reshape(-1)[:n]
-    parity_cols = [0, 1, 3]
-    parity_wrong = np.zeros((blocks, 7), dtype=bool)
+    parity_cols = [0, 1, 3] if width == 7 else [0, 1, 3, 7]
+    parity_wrong = np.zeros((blocks, width), dtype=bool)
     parity_wrong[:, parity_cols] = got_cw[:, parity_cols] != sent_cw[:, parity_cols]
 
     wrong_before = rx_data != orig
@@ -293,6 +298,10 @@ def _measure_correction(
         status = "no channel errors"
     elif remaining == 0:
         status = "succeeded"
+    elif detected_uncorrectable:
+        # (8,4) proved these blocks are damaged, so they are reported rather than
+        # presented as a correction that might have silently produced wrong bits.
+        status = "detected but not corrected"
     elif corrected:
         status = "partially succeeded"
     else:
@@ -302,6 +311,7 @@ def _measure_correction(
         status, before, before / n if n else 0.0, corrected, remaining,
         int(introduced.sum()), int(parity_wrong.sum()),
         first(wrong_after), first(introduced), first(parity_wrong.reshape(-1)),
+        detected_uncorrectable,
     )
 
 def _quality(reference: Output | None, received: Output | None) -> Quality | None:
@@ -346,6 +356,7 @@ def _transmit(
     eb_n0_db: float, seed: int | None, zero_noise: bool,
     diagnostic_limit: int, hamming_diagnostic_limit: int,
     max_frame_bytes: int, max_image_pixels: int, use_frame: bool = True,
+    hamming_mode: str = "7,4",
 ) -> PipelineResult:
     if type(diagnostic_limit) is not int or diagnostic_limit < 0:
         raise ValueError("Channel diagnostic limit must be a nonnegative integer.")
@@ -370,7 +381,7 @@ def _transmit(
 
     # One transmission: one Hamming encoding, one AWGN pass, and the same
     # received bits feed both receivers.
-    coded_bits = encode_bits(frame_bits).encoded_bits
+    coded_bits = encode_bits(frame_bits, mode=hamming_mode).encoded_bits
     channel = simulate_awgn(
         coded_bits, eb_n0_db, rate=frame_bit_count / len(coded_bits), seed=seed,
         branch_id=0, zero_noise=zero_noise, diagnostic_limit=diagnostic_limit,
@@ -380,11 +391,12 @@ def _transmit(
     # Branch (a): Hamming decoding with syndrome correction.
     if use_frame:
         coded_reception = receive_bits(received_bits, coded=True, reference=reference,
+                                       hamming_mode=hamming_mode,
                                        hamming_diagnostic_limit=hamming_diagnostic_limit,
                                        **receiver_limits)
         hamming = coded_reception.hamming
     else:
-        hamming = decode_bits(received_bits, frame_bit_count,
+        hamming = decode_bits(received_bits, frame_bit_count, mode=hamming_mode,
                               max_diagnostic_blocks=hamming_diagnostic_limit)
         coded_reception = replace(
             _decode_source_bits(hamming.data_bits, source, max_image_pixels=max_image_pixels),
@@ -395,13 +407,14 @@ def _transmit(
             "Hamming decoding was not performed: " + (coded_reception.error or "unknown error"))
     correction = _measure_correction(
         frame_bits, coded_bits, channel, hamming.data_bits, diagnostic_limit,
+        mode=hamming_mode, detected_uncorrectable=hamming.detected_uncorrectable_blocks,
     )
     coded = BranchResult(channel, coded_reception, correction.remaining_data_errors,
                          correction.remaining_data_errors / frame_bit_count,
                          correction.remaining_data_error_positions)
 
     # Branch (b): the same received bits, data positions read as they arrived.
-    direct_bits = decode_bits_without_correction(received_bits, frame_bit_count)
+    direct_bits = decode_bits_without_correction(received_bits, frame_bit_count, mode=hamming_mode)
     direct_wrong = _bit_array(frame_bits) != _bit_array(direct_bits)
     direct_error_count = int(direct_wrong.sum())
     direct_positions = tuple(int(i) for i in np.flatnonzero(direct_wrong)[:diagnostic_limit])
@@ -430,7 +443,7 @@ _CODEC_BY_ALGORITHM = {
 
 
 def transmit_text(
-    text: str, algorithm: TextAlgorithm, *, eb_n0_db: float = 0.0,
+    text: str, algorithm: TextAlgorithm, *, hamming_mode: str = "7,4", eb_n0_db: float = 0.0,
     seed: int | None = None, zero_noise: bool = False,
     diagnostic_limit: int = DEFAULT_DIAGNOSTIC_LIMIT,
     hamming_diagnostic_limit: int = DEFAULT_HAMMING_DIAGNOSTIC_LIMIT,
@@ -460,12 +473,13 @@ def transmit_text(
     result = _transmit(source, data, eb_n0_db=eb_n0_db, seed=seed, zero_noise=zero_noise,
                        diagnostic_limit=diagnostic_limit, hamming_diagnostic_limit=hamming_diagnostic_limit,
                        max_frame_bytes=max_frame_bytes, max_image_pixels=DEFAULT_MAX_IMAGE_PIXELS,
-                       use_frame=use_frame)
+                       use_frame=use_frame, hamming_mode=hamming_mode)
     return replace(result, utf8_byte_count=utf8_bytes)
 
 
 def transmit_image(
-    rgb: np.ndarray, quality: int = 50, *, eb_n0_db: float = 0.0,
+    rgb: np.ndarray, quality: int = 50, *, dc_predictor: str | None = "prev",
+    hamming_mode: str = "7,4", eb_n0_db: float = 0.0,
     seed: int | None = None, zero_noise: bool = False,
     diagnostic_limit: int = DEFAULT_DIAGNOSTIC_LIMIT,
     hamming_diagnostic_limit: int = DEFAULT_HAMMING_DIAGNOSTIC_LIMIT,
@@ -477,8 +491,9 @@ def transmit_image(
 
     Diagnostic limits have the same meaning as in transmit_text.
     """
-    source = encode_image(rgb, quality, max_frame_bytes=max_frame_bytes, max_image_pixels=max_image_pixels)
+    source = encode_image(rgb, quality, dc_predictor=dc_predictor,
+                          max_frame_bytes=max_frame_bytes, max_image_pixels=max_image_pixels)
     return _transmit(source, source.frame_bytes, eb_n0_db=eb_n0_db, seed=seed, zero_noise=zero_noise,
                      diagnostic_limit=diagnostic_limit, hamming_diagnostic_limit=hamming_diagnostic_limit,
                      max_frame_bytes=max_frame_bytes, max_image_pixels=max_image_pixels,
-                     use_frame=use_frame)
+                     use_frame=use_frame, hamming_mode=hamming_mode)

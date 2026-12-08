@@ -76,6 +76,17 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(quality.original_vs_direct, quality.original_vs_clean)
         self.assertEqual(quality.original_vs_corrected, quality.original_vs_clean)
 
+    def test_jpeg_style_image_option_round_trips_through_the_pipeline(self):
+        rgb = np.full((9, 17, 3), 125, np.uint8)
+        result = pipeline.transmit_image(rgb, dc_predictor="prev", zero_noise=True)
+        for reception in (result.clean, result.direct.reception, result.coded.reception):
+            self.assertEqual(reception.codec_id, CodecID.IMAGE)
+            self.assertEqual(reception.framing_status, "passed")
+            self.assertEqual(reception.crc_status, "passed")
+            self.assertEqual(reception.source_status, "decoded")
+            np.testing.assert_array_equal(reception.output, result.clean.output)
+        self.assertEqual(result.image_quality.clean_vs_corrected, (0, float("inf")))
+
     def test_each_image_reception_verifies_crc_once(self):
         rgb = np.full((9, 17, 3), 125, np.uint8)
         decode_frame = pipeline._decode_frame
@@ -97,6 +108,26 @@ class PipelineTests(unittest.TestCase):
         for reception in (result.clean, result.direct.reception, result.coded.reception):
             self.assertEqual(reception.crc_status, "passed")
             self.assertEqual(reception.source_status, "decoded")
+
+    def test_extended_hamming_reports_detected_double_errors(self):
+        # Two flipped bits inside the first codeword: correctable in neither code,
+        # but only (8,4) can tell that it is a double error.
+        for mode, expected in (("7,4", "failed"), ("8,4", "detected but not corrected")):
+            with self.subTest(mode=mode), _inject_flips(2, 4):
+                result = pipeline.transmit_text("Communication", "huffman",
+                                                hamming_mode=mode, eb_n0_db=0)
+                self.assertEqual(result.correction.status, expected)
+                self.assertEqual(result.correction.detected_uncorrectable_blocks,
+                                 1 if mode == "8,4" else 0)
+                width = 7 if mode == "7,4" else 8
+                self.assertEqual(result.coded.channel.transmitted_bit_count,
+                                 width * ((result.frame_bit_count + 3) // 4))
+
+    def test_extended_hamming_round_trips_without_noise(self):
+        result = pipeline.transmit_text("Communication", "huffman", hamming_mode="8,4", zero_noise=True)
+        for reception in (result.clean, result.direct.reception, result.coded.reception):
+            self.assertEqual(reception.output, "Communication")
+        self.assertEqual(result.correction.status, "no channel errors")
 
     def test_seeded_gaussian_runs_replay_for_text_and_image(self):
         cases = (
@@ -391,3 +422,27 @@ class PipelineTests(unittest.TestCase):
         with patch.object(pipeline, "decode_bits", side_effect=ValueError("unexpected Hamming failure")):
             with self.assertRaisesRegex(ValueError, "unexpected Hamming failure"):
                 pipeline.receive_bits(coded, coded=True)
+
+    def test_dc_differential_image_round_trips_with_extended_hamming(self):
+        rgb = np.full((16, 16, 3), 90, np.uint8)
+        rgb[0, 0] = (0, 0, 0)
+        result = pipeline.transmit_image(rgb, dc_predictor="prev", hamming_mode="8,4", zero_noise=True)
+        for reception in (result.clean, result.direct.reception, result.coded.reception):
+            self.assertEqual(reception.framing_status, "passed")
+            self.assertEqual(reception.crc_status, "passed")
+            np.testing.assert_array_equal(reception.output, result.clean.output)
+        self.assertEqual(result.correction.status, "no channel errors")
+        self.assertEqual(result.correction.detected_uncorrectable_blocks, 0)
+
+    def test_image_transmission_always_uses_dc_differential_coding(self):
+        # The dashboard has no switch: every image run writes the version 2
+        # frame, with the DC difference and (run, size) AC symbols.
+        rgb = np.full((16, 16, 3), 120, np.uint8)
+        result = pipeline.transmit_image(rgb, zero_noise=True)
+        self.assertEqual(result.frame_bytes[:5], b"ITF2\x02")
+        self.assertEqual(result.source.metadata["dc_predictor"], "prev")
+        self.assertIn("dc_codebook", result.source.metadata)
+        self.assertIn("ac_codebook", result.source.metadata)
+        explicit = pipeline.transmit_image(rgb, dc_predictor="prev", zero_noise=True)
+        self.assertEqual(result.frame_bytes, explicit.frame_bytes)
+        self.assertEqual(result.clean.output.tobytes(), explicit.clean.output.tobytes())

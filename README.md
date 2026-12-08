@@ -1,6 +1,6 @@
 # Information Theory Lab
 
-An interactive dashboard for the full transmission chain: source coding (Shannon-Fano or Huffman for text, JPEG for images), Hamming (7,4) channel coding, an AWGN channel, and two receivers that decode the same received bits, one with error correction and one without.
+An interactive dashboard for the full transmission chain: source coding (Shannon-Fano or Huffman for text, JPEG for images), Hamming (7,4) or extended Hamming (8,4) channel coding, an AWGN channel, and two receivers that decode the same received bits, one with error correction and one without.
 
 ## Start it on Windows
 
@@ -35,9 +35,9 @@ app.py                 Streamlit dashboard
 theme.py               Visual layer, kept separate from the logic
 infotheory/            Core library
   text_codec.py        Shannon-Fano and Huffman coding, UTF-8 handling
-  image_codec.py       JPEG-style image codec
+  image_codec.py       JPEG-style image codec with DC differential coding
   prefix.py            Shared prefix-code helpers
-  hamming.py           Hamming (7,4) encode, decode, syndrome correction
+  hamming.py           Hamming (7,4) and (8,4) encode, decode, syndrome correction
   awgn.py              BPSK and AWGN channel
   frame.py             Frame format, CRC-32, strict and lenient parsing
   pipeline.py          End-to-end transmit_text / transmit_image
@@ -56,6 +56,7 @@ check_limits.py        Timing check for large uploaded images
 - `docs/FINAL_REPORT.md` - the written report (also as PDF and DOCX)
 - `docs/INSTALLATION.md` - setup detail
 - `docs/DEMO_GUIDE.md` - walkthrough for demonstrating the dashboard
+- `docs/CHANGES_V1.1.md` - what changed since the delivered version, with measured numbers
 
 ## References
 

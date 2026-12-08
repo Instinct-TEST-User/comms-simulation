@@ -1,8 +1,11 @@
 """Synthetic examples for the educational image source codec."""
 
+import base64
 import copy
+import hashlib
 import math
 import unittest
+import zlib
 
 import numpy as np
 
@@ -10,6 +13,19 @@ from infotheory import image_codec as codec
 from infotheory.frame import CodecID, parse_frame, serialize_frame
 from infotheory.prefix import decode_prefix
 
+
+# Byte-for-byte capture of a version 1 image frame written by the untouched
+# delivered code (tag code-freeze-v1), zlib-compressed and base64-encoded.
+_V1_FRAME = (
+    "eNq1kb1OAkEUhSE0xtLC3qkvce7s7vxQaKexobLbEAJCZKNhY1xDgvFtKCwtfAjfQxNr38B7d35E"
+    "rCULYb5z7rlnsheXZ9jtdTudTm9FP5tHsZhX14tGDDIQq2rWLMQgB3H3MFk21XrSVPVy3Eymt/N7"
+    "MSjLEjUgAkqgPyqHXEKBoHEEJSrgJwd0oDQUFjSJBSvEsq0BA9pBoYNiQClQjnOsAStBK1Ys48yQ"
+    "D7SlhY6+GRhDGsVkBUWDzsFyGUqhBY7ncsfUWM7iAVRkUFRXckejyAWuAEeR3FbK1uXciNSSuvBe"
+    "amkIpSfUQb6W1jsKufm2v7BXKETvYq/8Yf+i0JXEVT2bT+v6xr876Ct6H0K2H9HeGPoYEUaioycR"
+    "tuD2UB5Aciiewa3U9hxl2SbGE/r8eMx8FsbZkJ2GbXv+yUYMIOX5ehgSlN/OAAPg/Yixv2obYAzI"
+    "gh9jpTyCuNOGgLRSRhBLYwLeob2DS3qHxgTIMXraO3w+Ot8fHg9fD97eTz/Hm+VGvKy/Tj6+AXO4"
+    "1Ng="
+)
 
 class ImageCodecTests(unittest.TestCase):
     def test_color_primaries_and_inverse(self):
@@ -159,6 +175,35 @@ class ImageCodecTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             codec.decode_image(result.frame_bytes[:-1])
 
+    def test_jpeg_style_entropy_round_trip(self):
+        for predictor in ("prev", "above"):
+            for shape in [(1, 1), (8, 8), (9, 17), (16, 16), (65, 97)]:
+                with self.subTest(predictor=predictor, shape=shape):
+                    rgb = np.random.default_rng(11).integers(256, size=(*shape, 3), dtype=np.uint8)
+                    plain = codec.encode_image(rgb, 100)
+                    jpeg = codec.encode_image(rgb, 100, dc_predictor=predictor)
+                    frame = parse_frame(jpeg.frame_bytes)
+                    self.assertEqual(frame.codec_id, CodecID.IMAGE)
+                    self.assertEqual(frame.payload_bits, jpeg.payload_bits)
+                    self.assertEqual(frame.metadata["dc_predictor"], predictor)
+                    np.testing.assert_array_equal(codec.decode_image(jpeg.frame_bytes).rgb,
+                                                  codec.decode_image(plain.frame_bytes).rgb)
+
+    def test_jpeg_style_frame_rejects_damaged_payloads(self):
+        rgb = np.random.default_rng(3).integers(256, size=(16, 16, 3), dtype=np.uint8)
+        encoded = codec.encode_image(rgb, 100, dc_predictor="prev")
+        for bits in (encoded.payload_bits[:-1], encoded.payload_bits + "0"):
+            with self.subTest(bits=len(bits)):
+                frame = serialize_frame(CodecID.IMAGE, encoded.metadata, bits, version=2)
+                with self.assertRaises(ValueError):
+                    codec.decode_image(frame)
+        metadata = copy.deepcopy(encoded.metadata)
+        metadata["ac_codebook"] = [entry for entry in metadata["ac_codebook"] if entry[0] != [0, 0]]
+        with self.assertRaises(ValueError):
+            serialize_frame(CodecID.IMAGE, metadata, encoded.payload_bits, version=2)
+        with self.assertRaises(ValueError):
+            serialize_frame(CodecID.IMAGE, encoded.metadata, encoded.payload_bits)
+
     def test_rejects_runs_beyond_dimension_limit(self):
         zero = codec.encode_image(np.full((8, 8, 3), 128, np.uint8))
         limit = 3 * 64
@@ -187,3 +232,13 @@ class ImageCodecTests(unittest.TestCase):
                 frame = serialize_frame(CodecID.IMAGE, metadata, "000" + suffix)
                 with self.assertRaisesRegex(ValueError, message):
                     codec.decode_image(frame)
+
+    def test_version_one_frame_from_the_delivered_version_still_decodes(self):
+        # A frame already written by the untouched delivered code must keep
+        # decoding to exactly the same pixels after the version 2 additions.
+        frame = zlib.decompress(base64.b64decode(_V1_FRAME))
+        self.assertEqual(frame[:5], b"ITF1\x01")
+        decoded = codec.decode_image(frame)
+        self.assertEqual(decoded.rgb.shape, (3, 4, 3))
+        self.assertEqual(hashlib.sha256(decoded.rgb.tobytes()).hexdigest(),
+                         "faa04a0857ddb13c8c908a9d651c937272238b9b747383426d834709aecc3558")

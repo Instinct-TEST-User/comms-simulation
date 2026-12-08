@@ -173,6 +173,36 @@ def validate_prefix_codebook[Symbol](
     _build_prefix_tree(codebook, limits)
 
 
+@dataclass(slots=True)
+class PrefixReader[Symbol]:
+    """Read one codeword at a time from a stream that also carries raw bits."""
+
+    root: _PrefixNode[Symbol]
+
+    @classmethod
+    def from_codebook(
+        cls, codebook: Mapping[Symbol, str], *, limits: PrefixLimits = DEFAULT_PREFIX_LIMITS,
+    ) -> PrefixReader[Symbol]:
+        return cls(_build_prefix_tree(codebook, limits))
+
+    def read(self, bits: str, start: int) -> tuple[Symbol, int]:
+        """Decode the codeword beginning at start; return the symbol and the next index."""
+        if not isinstance(bits, str):
+            raise PrefixDecodeError("Payload must be a binary string.")
+        node = self.root
+        for index in range(start, len(bits)):
+            bit = bits[index]
+            if bit not in "01":
+                raise PrefixDecodeError("Payload contains a bit other than 0 or 1.")
+            child = node.children.get(bit)
+            if child is None:
+                raise PrefixDecodeError("Payload contains an invalid codeword prefix.")
+            if isinstance(child, _Leaf):
+                return child.symbol, index + 1
+            node = child
+        raise PrefixDecodeError("Payload ends with an incomplete codeword.")
+
+
 def decode_prefix[Symbol](
     bits: str,
     codebook: Mapping[Symbol, str],

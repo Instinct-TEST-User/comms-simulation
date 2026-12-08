@@ -124,12 +124,20 @@ def _input_form():
 
             if mode == "Image":
                 quality = st.slider("Image quality", 1, 100, 50)
+                st.caption("Each block's DC coefficient is coded as a difference from the previous block in "
+                           "the same component, and the AC coefficients as (run, size) pairs, the way JPEG does.")
             else:
                 algorithm = st.selectbox("Text algorithm", tuple(ALGORITHMS))
 
         with channel:
             eb_n0 = st.number_input("Eb/N0 (dB)", value=4.0, step=0.5,
                                     help="Energy per logical frame bit divided by the noise spectral density.")
+            hamming_mode = st.radio(
+                "Hamming code", ("7,4", "8,4"), horizontal=True,
+                format_func=lambda mode: f"Hamming ({mode})",
+                help="(7,4) corrects one flipped bit per codeword. (8,4) adds an overall parity bit: "
+                     "four data bits still cost eight transmitted bits, and it can tell a double error "
+                     "from a single one instead of miscorrecting it.")
             zero_noise = st.checkbox("Zero-noise mode")
             seed = st.text_input("Random seed", placeholder="Leave blank to generate a seed")
             diagnostic_limit = st.number_input("Diagnostic storage limit", 0, DIAGNOSTIC_MAX, 128, step=1,
@@ -143,7 +151,7 @@ def _input_form():
         with st.spinner("Encoding, transmitting and decoding the frame…"):
             options = dict(eb_n0_db=eb_n0, zero_noise=zero_noise, seed=_seed(seed),
                            diagnostic_limit=diagnostic_limit, hamming_diagnostic_limit=diagnostic_limit,
-                           use_frame=False)
+                           hamming_mode=hamming_mode, use_frame=False)
             if mode == "Image":
                 rgb, image_note = load_image_with_note(_upload_data(value))
                 st.session_state.image_note = image_note
@@ -153,6 +161,7 @@ def _input_form():
                 original = value if mode == "Typed text" else load_text(_upload_data(value))
                 result = transmit_text(original, ALGORITHMS[algorithm], **options)
             st.session_state.simulation = (original, result)
+            st.session_state.hamming_mode = hamming_mode
     except UnicodeDecodeError:
         st.warning("The uploaded text file is not valid UTF-8.")
     except UnicodeEncodeError:
@@ -214,12 +223,13 @@ def _source_bits(source):
     return source.encoded_bits if isinstance(source, TextEncoding) else source.payload_bits
 
 
-def _bitstream(result):
+def _bitstream(result, hamming_mode="7,4"):
     bits = _source_bits(result.source)
     st.subheader("Encoded bitstream")
     st.html(_bit_window(bits))
+    expansion = "7/4" if hamming_mode == "7,4" else "2x"
     st.caption(f"Source payload {len(bits):,} bits · showing the first {min(len(bits), BIT_WINDOW):,}. "
-               "Hamming (7,4) coding expands this 7/4 before transmission.")
+               f"Hamming ({hamming_mode}) coding expands this {expansion} before transmission.")
 
 
 def _received_bits(result):
@@ -231,11 +241,12 @@ def _received_bits(result):
                f"{min(wave.transmitted_bit_count, BIT_WINDOW):,} bits.")
 
 
-def _reconstructions(original, result):
+def _reconstructions(original, result, hamming_mode="7,4"):
     st.subheader("Reconstruction")
     if st.session_state.get("image_note"):
         st.caption(st.session_state["image_note"])
-    st.caption("One transmission: input -> source coding -> Hamming (7,4) -> AWGN -> received bits -> "
+    st.caption(f"One transmission: input -> source coding -> Hamming ({hamming_mode}) -> AWGN -> "
+               "received bits -> "
                "(a) Hamming decoder & error correction -> corrected decoding, "
                "(b) direct decoding without correction -> corrupted output. "
                "Both receivers read the same received bits.")
@@ -265,7 +276,7 @@ def _number(value, places=4):
     return f"{value:.{places}g}"
 
 
-def _measurements(result):
+def _measurements(result, hamming_mode="7,4"):
     st.subheader("Channel comparison")
     st.dataframe([
         {"Path": name, "Rate": f"{branch.channel.rate:.4g}",
@@ -287,7 +298,12 @@ def _measurements(result):
         ("Parity errors", correction.parity_bit_errors),
     )):
         column.metric(label, value)
-    st.caption(f"Before Hamming correction · {correction.data_errors_before:,} data errors.")
+    caption = f"Before Hamming correction · {correction.data_errors_before:,} data errors."
+    if correction.detected_uncorrectable_blocks:
+        # Only the extended code can prove a block holds a double error and refuse it.
+        caption += (f" {correction.detected_uncorrectable_blocks:,} blocks were proved to hold "
+                    "double errors and left uncorrected.")
+    st.caption(caption)
 
     if result.image_quality is not None:
         quality = result.image_quality
@@ -326,8 +342,9 @@ def _text_diagnostics(source):
 
 def _image_diagnostics(source, clean=None, clean_quality=None):
     st.subheader("JPEG compression")
-    st.caption("RGB -> YCbCr -> 8x8 blocks + DCT -> quantization -> zigzag, run-length and Huffman coding. "
-               "These are the stages the simulation actually runs on the uploaded image.")
+    st.caption("RGB -> YCbCr -> 8x8 blocks + DCT -> quantization -> zigzag, DC differences, "
+               "(run, size) pairs and Huffman coding. These are the stages the simulation actually "
+               "runs on the uploaded image.")
     planes = st.columns(3)
     for column, (label, index) in zip(planes, (
         ("Y · luma", 0), ("Cb · blue difference", 1), ("Cr · red difference", 2),
@@ -352,7 +369,8 @@ def _image_diagnostics(source, clean=None, clean_quality=None):
          "Bits": stats["rgb_bits"]},
         {"Stage": "YCbCr, 8×8 blocks", "What it holds": f"{blocks:,} blocks per component, 64 values each",
          "Bits": blocks * 3 * 64 * 8},
-        {"Stage": "Entropy-coded payload", "What it holds": "zigzag, run-length pairs, Huffman codewords",
+        {"Stage": "Entropy-coded payload",
+         "What it holds": "DC differences and (run, size) pairs, Huffman codewords",
          "Bits": stats["payload_bits"]},
         {"Stage": "Source frame", "What it holds": "header, tables and payload",
          "Bits": stats["frame_bits"]},
@@ -388,11 +406,19 @@ def _image_diagnostics(source, clean=None, clean_quality=None):
             panel.dataframe(np.round(matrix, 3), hide_index=True)
     st.subheader("Zigzag order")
     st.code(" ".join(map(str, block["zigzag"])), language=None)
-    st.subheader("RLE and Huffman codes for this block")
-    st.dataframe([
-        {"Run count": count, "Coefficient": value, "Codeword": word}
-        for (count, value), word in zip(block["runs"], block["words"])
-    ], hide_index=True)
+    st.subheader("DC difference and (run, size) tokens for this block")
+    st.caption(f"DC coefficient {int(block['zigzag'][0])} · predictor {block['predictor']} "
+               f"(previous block, same component) · difference {block['dc_difference']} "
+               f"· size category {block['dc_symbol']}.")
+    st.dataframe(
+        [{"Token": f"DC · size {block['dc_symbol']}", "Extra bits": block["dc_value_bits"],
+          "Codeword": block["dc_word"]}]
+        + [{"Token": ({(0, 0): "AC · EOB (run 0, size 0)",
+                       (15, 0): "AC · ZRL (run 16, size 0)"}.get(symbol)
+                      or f"AC · run {symbol[0]}, size {symbol[1]}"),
+            "Extra bits": extra, "Codeword": word}
+           for (_, symbol, extra), word in zip(block["tokens"][1:], block["ac_words"])],
+        hide_index=True)
 
 
 def _positions(label, positions, total, truncated):
@@ -423,20 +449,22 @@ def _awgn_diagnostics(result):
                    branch.frame_bit_errors, branch.frame_error_positions_truncated)
 
 
-def _hamming_diagnostics(result):
+def _hamming_diagnostics(result, hamming_mode="7,4"):
     with st.expander("Hamming · syndromes and correction attempts"):
         stats = result.correction
         decoded = result.coded.reception.hamming
         st.caption("A nonzero syndrome indicates an attempted flip. The simulation compares with the original to measure success.")
         if decoded is not None:
-            total = result.coded.channel.transmitted_bit_count // 7
+            width = 7 if hamming_mode == "7,4" else 8
+            total = result.coded.channel.transmitted_bit_count // width
             st.caption(f"{decoded.indicated_block_count:,} blocks with a nonzero syndrome · "
                        f"{len(decoded.blocks):,} of {total:,} block records retained.")
             if decoded.blocks:
                 st.dataframe([
                     {"Block index": index, "Received": block.received_block, "Syndrome": block.syndrome,
-                     "Attempted flip (1–7)": block.corrected_bit_position, "After attempt": block.corrected_codeword,
-                     "Data bits": block.data_bits}
+                     f"Attempted flip (1–{width})": (
+                         "refused" if block.detected_uncorrectable else block.corrected_bit_position),
+                     "After attempt": block.corrected_codeword, "Data bits": block.data_bits}
                     for index, block in enumerate(decoded.blocks)
                 ], hide_index=True)
         _positions("Remaining data errors (logical indices)", stats.remaining_data_error_positions,
@@ -464,12 +492,13 @@ def _show_result(original, result: PipelineResult):
         )
     else:
         _text_diagnostics(result.source)
-    _bitstream(result)
-    _reconstructions(original, result)
-    _measurements(result)
+    hamming_mode = st.session_state.get("hamming_mode", "7,4")
+    _bitstream(result, hamming_mode)
+    _reconstructions(original, result, hamming_mode)
+    _measurements(result, hamming_mode)
     st.subheader("Inspect the signal path")
     _awgn_diagnostics(result)
-    _hamming_diagnostics(result)
+    _hamming_diagnostics(result, st.session_state.get("hamming_mode", "7,4"))
 
 
 def main():
