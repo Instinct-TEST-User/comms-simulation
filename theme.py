@@ -129,6 +129,7 @@ table.sf th.num, table.freq th.num {text-align: right;}
 table.sf td.sym, table.freq td.sym {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem;
 }
+table.freq td.joins {white-space: normal; text-align: left; line-height: 1.6; min-width: 12rem;}
 table.sf td.code, table.freq td.code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   letter-spacing: .08em; color: #10262E;
@@ -142,6 +143,22 @@ table.sf td.grp-right {border-right: 1px solid #10262E;}
 table.sf td.grp-top {border-top: 1px solid #10262E;}
 table.sf td.grp-bottom {border-bottom: 1px solid #10262E;}
 table.sf td.rule, table.freq td.rule {border-bottom: 1px solid #10262E;}
+.coeffs, .tokens {
+  display: flex; flex-wrap: wrap; gap: 1px 3px; align-items: baseline;
+  background: #F4F7F7; border-left: 2px solid #1F6F7A; border-radius: 2px;
+  padding: .42rem .55rem; margin: .15rem 0 .35rem;
+}
+.coeffs span {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .78rem; min-width: 2.05rem; text-align: right; color: #10262E;
+}
+.coeffs span.zero {color: #A9B7BB;}
+.coeffs span.sep {border-right: 1px solid #D5DFDF; margin-right: .1rem; padding-right: .3rem;}
+.tokens span {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .82rem; color: #10262E; padding: .05rem .3rem; background: #FFFFFF;
+  border: 1px solid #E1E8E8; border-radius: 3px;
+}
 .eob {color: #1F6F7A; font-size: .72rem; letter-spacing: .04em; text-transform: uppercase;}
 .ok {color: #1F6F7A; font-weight: 600;}
 .bad {color: #B3261E; font-weight: 600;}
@@ -209,6 +226,11 @@ table.grid.small td {padding: .1rem .2rem; min-width: 1.4rem; text-align: center
   letter-spacing: .06em; color: #5C6F76; text-transform: uppercase;
 }
 .venn .value.parity {color: #1F6F7A;}
+.venn .value.wrong {
+  color: #FFFFFF; background: #B3261E; border-radius: 4px; padding: 0 .22rem;
+  box-shadow: 0 0 0 3px rgba(179, 38, 30, .18);
+}
+.venn .value.wrong em {color: #FFD9D4;}
 .venn .cname {
   position: absolute; transform: translate(-50%, -50%); font-size: .66rem;
   font-weight: 700; letter-spacing: .12em; text-transform: uppercase;

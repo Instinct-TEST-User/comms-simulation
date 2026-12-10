@@ -5,11 +5,15 @@ from __future__ import annotations
 import numpy as np
 import streamlit as st
 
+from infotheory import jpeg_entropy as J
 from infotheory.image_codec import decode_grid_trace, image_quality
 from views import common
 from views import html as H
 
 COMPONENTS = ("Y", "Cb", "Cr")
+# Y is shown on its own. Cb and Cr are shown together: they share one
+# quantisation matrix, so they are one choice, not two quarter-size pictures.
+COMPONENT_CHOICES = {"Y (luma)": (0,), "Cb and Cr (chroma)": (1, 2)}
 
 
 def _zoom_block(rgb_block: np.ndarray, *, scale: int = 26, caption: str | None = None,
@@ -18,6 +22,13 @@ def _zoom_block(rgb_block: np.ndarray, *, scale: int = 26, caption: str | None =
     enlarged = np.kron(np.clip(rgb_block, 0, 255).astype(np.uint8),
                        np.ones((scale, scale, 1), dtype=np.uint8))
     H.zoomable(enlarged, caption=caption, width=width, max_side=800)
+
+
+def _component_columns(traces):
+    """One column per selected component, with its name above it."""
+    if len(traces) == 1:
+        return [(st.container(), traces[0])]
+    return [(column, trace) for column, trace in zip(st.columns(len(traces)), traces)]
 
 
 def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) -> None:
@@ -50,108 +61,126 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
     # 3. one block, marked on the image
     with st.container(key="image_block_picker"):
         st.subheader("One 8×8 block")
+        choice = st.selectbox(
+            "Component", tuple(COMPONENT_CHOICES), key="image_component",
+            help="Y has its own quantisation matrix. Cb and Cr share one, so they are shown "
+                 "together.")
+        components = COMPONENT_CHOICES[choice]
         chosen = st.selectbox(
             "Block", options=list(range(block_count)), index=0,
             format_func=lambda index: f"Block {index}", key="image_block")
         row, column = divmod(chosen, block_columns)
-        trace = source.block_trace(0, row, column)
+        traces = [source.block_trace(component, row, column) for component in components]
+        shown = "Y" if components == (0,) else "Cb and Cr"
         left = column * 8 / width * 100
         top = row * 8 / height * 100
         wide = min(8, width - column * 8) / width * 100
         high = min(8, height - row * 8) / height * 100
-        st.caption(f"Block {chosen} is the luma block in row {row + 1}, column {column + 1} of "
-                   f"the {block_rows} × {block_columns} block grid. The red box marks it on the "
-                   "image.")
+        st.caption(f"Block {chosen} of {block_count:,}: row {row + 1}, column {column + 1} of the "
+                   f"{block_rows} × {block_columns} block grid, shown for {shown}. Every table "
+                   "below follows this choice. The red box marks the block on the image.")
         H.zoomable(original_rgb, width=520, overlay=(left, top, wide, high),
                    alt="the selected block marked on the image")
 
     # 4. the block's values
     with st.container(key="image_block_values"):
         st.markdown("**The 64 pixel values**")
-        left_column, right_column = st.columns(2)
-        with left_column:
-            H.grid_block(trace.raw, title="As stored, 0 to 255", digits=0)
-        with right_column:
-            H.grid_block(trace.shifted, title="Level shifted, −128", digits=0,
-                         note="JPEG subtracts 128 so the values are centred on zero.")
+        if len(traces) == 1:
+            left_column, right_column = st.columns(2)
+            with left_column:
+                H.grid_block(traces[0].raw, title="Y as stored, 0 to 255", digits=0)
+            with right_column:
+                H.grid_block(traces[0].shifted, title="Y level shifted, −128", digits=0,
+                             note="JPEG subtracts 128 so the values are centred on zero.")
+        else:
+            for panel, trace in _component_columns(traces):
+                with panel:
+                    st.markdown(f"**{COMPONENTS[trace.component]}**")
+                    H.grid_block(trace.raw, title="As stored, 0 to 255", digits=0)
+                    H.grid_block(trace.shifted, title="Level shifted, −128", digits=0)
         st.caption("Edge pixels are repeated when the image does not fill a whole block.")
 
     # 5. DCT
     with st.container(key="image_dct"):
         st.subheader("Discrete cosine transform")
-        H.grid_block(trace.dct, title="DCT coefficients", digits=0, highlight=(0, 0),
-                     note="The top-left coefficient is the DC term, the average of the block. "
-                          "The other 63 are the AC coefficients.")
-        st.caption(f"The DC coefficient of this block is {trace.dct[0, 0]:.1f}.")
+        if len(traces) == 1:
+            H.grid_block(traces[0].dct, title="Y DCT coefficients", digits=0, highlight=(0, 0),
+                         note="The top-left coefficient is the DC term, the average of the block. "
+                              "The other 63 are the AC coefficients.")
+            st.caption(f"The DC coefficient of this Y block is {traces[0].dct[0, 0]:.1f}.")
+        else:
+            for panel, trace in _component_columns(traces):
+                with panel:
+                    H.grid_block(trace.dct, title=f"{COMPONENTS[trace.component]} DCT coefficients",
+                                 digits=0, highlight=(0, 0))
+            st.caption("The top-left coefficient of each grid is the DC term, the average of the "
+                       "block; the other 63 are the AC coefficients. The DC terms are "
+                       + " and ".join(f"{COMPONENTS[trace.component]} {trace.dct[0, 0]:.1f}"
+                                      for trace in traces) + ".")
 
     # 6. quantisation
     with st.container(key="image_quantisation"):
         st.subheader("Quantisation")
         st.caption("Divide each coefficient by its entry in the quantisation matrix and round to "
-                   "the nearest integer. This is the only lossy step in the chain.")
-        for panel, (title, values, digits, highlight) in zip(st.columns(3), (
-            ("DCT output", trace.dct, 0, None),
-            ("Quantisation matrix", trace.table, 0, None),
-            ("After quantisation", trace.quantized, 0, (0, 0)),
-        )):
-            with panel:
-                H.grid_block(values, title=title, digits=digits, highlight=highlight)
+                   "the nearest integer. This is the only lossy step in the chain."
+                   + ("" if len(traces) == 1 else
+                      " Y has a matrix of its own; Cb and Cr share one, so the two chroma blocks "
+                      "below are divided by the same numbers."))
+        if len(traces) == 1:
+            for panel, (title, values, highlight) in zip(st.columns(3), (
+                ("DCT output", traces[0].dct, None),
+                ("Quantisation matrix", traces[0].table, None),
+                ("After quantisation", traces[0].quantized, (0, 0)),
+            )):
+                with panel:
+                    H.grid_block(values, title=title, digits=0, highlight=highlight)
+        else:
+            matrix_column, pair_column = st.columns((1, 2))
+            with matrix_column:
+                H.grid_block(traces[0].table, title="Quantisation matrix for Cb and Cr", digits=0,
+                             small=True, note="One matrix, shared by both chroma planes.")
+            with pair_column:
+                for panel, trace in _component_columns(traces):
+                    with panel:
+                        st.markdown(f"**{COMPONENTS[trace.component]}**")
+                        H.grid_block(trace.quantized, title="After quantisation", digits=0,
+                                     highlight=(0, 0), small=True)
 
     # 7. zigzag
     with st.container(key="image_zigzag"):
         st.subheader("Zigzag order")
         st.caption("The 64 quantised coefficients are read along the zigzag path, which puts "
                    "the low frequencies first and leaves long runs of zeros at the end.")
-        left_column, right_column = st.columns((2, 3))
-        with left_column:
+        path_column, values_column = st.columns((2, 3))
+        with path_column:
             st.html(f'<p class="gridtitle">Path 1 to 64</p>{H.zigzag_grid()}')
-        with right_column:
-            st.markdown("**The 64 values in zigzag order**")
-            st.code(" ".join(map(str, trace.zigzag)), language=None)
-        st.caption(f"{int(np.count_nonzero(trace.zigzag))} of the 64 coefficients are nonzero.")
+        with values_column:
+            for trace in traces:
+                st.markdown(f"**{COMPONENTS[trace.component]} in zigzag order**")
+                st.html(H.coefficient_row(trace.zigzag))
+                st.caption(f"{int(np.count_nonzero(trace.zigzag))} of the 64 coefficients are "
+                           "nonzero.")
 
     # 8. DC differential coding
     with st.container(key="image_dc"):
         st.subheader("DC differential coding")
-        common.metric_row((
-            ("DC of this block", f"{trace.dc}"),
-            ("DC of the block before", f"{trace.previous_dc}"),
-            ("Difference sent", f"{trace.dc_difference:+d}"),
-        ))
+        st.html(H.data_table(
+            ["Component", "DC of this block", "DC of the block before", "Difference sent"],
+            [[COMPONENTS[trace.component],
+              (str(trace.dc), "num"),
+              (str(trace.previous_dc), "num"),
+              (f"{trace.dc_difference:+d}", "num")] for trace in traces]))
         st.caption("Neighbouring blocks have similar average brightness, so the difference is "
-                   "small and needs fewer bits than the DC value itself. This is what the "
-                   "payload carries: the first coefficient of every block is the difference "
+                   "small and needs fewer bits than the DC value itself. Each component keeps its "
+                   "own running DC: the first coefficient of every block is the difference "
                    "against the previous block of the same component, and the receiver adds it "
                    "to its running DC to get the value back.")
 
-    # 9. run-length coding
-    with st.container(key="image_runs"):
-        st.subheader("Run-length coding")
-        st.caption("The zigzag sequence is written as runs: how many equal coefficients in a "
-                   "row, then the value. A run that reaches 64 values ends the block, which is "
-                   "the end-of-block marker.")
-        st.html(f'<div class="tablewrap">{H.pairs_table(trace.runs, trace.words)}</div>')
-        st.caption(f"{len(trace.runs)} runs for this block instead of 64 numbers.")
+    # 9. JPEG run-length and Huffman coding
+    with st.container(key="image_entropy"):
+        _entropy_section(source, traces, chosen, block_rows, block_columns)
 
-    # 10. Huffman coding
-    with st.container(key="image_huffman"):
-        st.subheader("Huffman coding")
-        st.caption("Each run symbol is replaced by a Huffman codeword. The code is built over "
-                   "every symbol in the image, so the table below lists the codewords this "
-                   "block uses.")
-        symbols = list(dict.fromkeys(trace.runs))
-        rows = []
-        for run in symbols:
-            word = source.codebook[run]
-            rows.append([str(run[0]), str(run[1]), (f'<span class="mono">{word}</span>', "code"),
-                         str(len(word))])
-        st.html(H.data_table(["Run", "Coefficient", "Codeword", "Bits"], rows))
-        st.caption(f"The whole image uses {len(source.codebook):,} distinct run symbols.")
-        st.markdown("**This block as bits**")
-        common.bit_summary(trace.bits, limit=240,
-                           note=f"{len(trace.bits):,} bits for this block.")
-
-    # 11. encoded bit stream
+    # 10. encoded bit stream
     with st.container(key="image_bitstream"):
         st.subheader("Encoded bit stream")
         raw_bits = width * height * 24
@@ -167,7 +196,7 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
                                 f"the first {min(payload_bits, 240)} bits. This is the stream "
                                 "that Hamming encodes.")
 
-    # 12. the JPEG round trip, before any noise
+    # 11. the JPEG round trip, before any noise
     with st.container(key="image_round_trip"):
         st.subheader("JPEG round trip, before any channel noise")
         if clean is None:
@@ -179,18 +208,30 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
                        f"PSNR {common.number(psnr)} dB · any difference from the original comes "
                        "from quantisation, not from the channel.")
 
-    # 13. Hamming encoding
+    # 12. Hamming encoding
     with st.container(key="image_hamming_encode"):
         st.subheader("Hamming encoding, before the channel")
         common.hamming_encode_section(source.payload_bits, key_prefix="image",
                                       label="JPEG payload", mode=result.hamming_mode)
 
-    # 14. channel
+    # 13. channel
     with st.container(key="image_channel"):
         st.subheader("Channel")
         common.channel_section(result, key_prefix="image")
 
-    # 15. decoding, step by step
+    # 14. Hamming decoding
+    with st.container(key="image_hamming_decode"):
+        st.subheader("Hamming decoding")
+        common.hamming_decode_section(result, key_prefix="image")
+
+    # 15. the extended (8,4) code, only while the chain actually runs it
+    if result.hamming_mode == "8,4":
+        with st.container(key="image_hamming_84"):
+            st.subheader("Hamming (8,4): the extra bit that detects two errors")
+            common.extended_hamming_section(source.payload_bits, key_prefix="image",
+                                            mode=result.hamming_mode)
+
+    # 16. decoding, step by step
     with st.container(key="image_decoding"):
         st.subheader("Decoding, step by step")
         hamming = result.coded.reception.hamming
@@ -222,6 +263,8 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
                 ["#", "Run", "Coefficient"],
                 [[str(index + 1), str(run), str(value)]
                  for index, (run, value) in enumerate(luma.pairs)]))
+            st.caption("This is the run-pair code the payload uses, which the JPEG entropy "
+                       "section above codes the standard way.")
 
             st.markdown("**2. Run-length decoding**")
             st.code(" ".join(map(str, luma.zigzag)), language=None)
@@ -270,7 +313,7 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
                 H.grid_block(error.max(axis=2), title="Largest channel difference", digits=0,
                              small=True)
 
-    # 16. reconstruction
+    # 17. reconstruction
     with st.container(key="image_reconstruction"):
         st.subheader("Reconstruction")
         common.reconstruction_section(original_rgb, result, is_image=True)
@@ -289,5 +332,140 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
                      ("Original vs corrected", quality_rows.original_vs_corrected),
                  )]))
 
-    # 17. deferred
+    # 18. deferred
     common.deferred_section(result, key_prefix="image")
+
+
+def _entropy_section(source, traces, chosen: int, block_rows: int, block_columns: int) -> None:
+    """The real JPEG baseline coder, run on the coefficients this image produced."""
+    st.subheader("JPEG run-length and Huffman coding")
+    st.caption(
+        "This is the entropy coding a baseline JPEG file uses: the DC coefficient of each block "
+        "is sent as a difference against the block before it, and the 63 AC coefficients are sent "
+        "as RUN/SIZE symbols with their amplitude bits, using the standard luminance and "
+        "chrominance Huffman tables. Everything below is computed from this image's own quantised "
+        "coefficients, and every code printed is the code that was used to build the bit stream.")
+
+    totals = []
+    for component in range(3):
+        count, symbols, bits = J.measure_component(
+            J.zigzag_blocks(source.quantized_blocks(component)), component=component)
+        totals.append((count, symbols, bits))
+    block_total = sum(item[0] for item in totals)
+    symbol_total = sum(item[1] for item in totals)
+    bit_total = sum(item[2] for item in totals)
+    raw_bits = source.original_rgb.size * 8
+    common.metric_row((
+        ("Blocks coded", f"{block_total:,}"),
+        ("Symbols written", f"{symbol_total:,}"),
+        ("Bits", f"{bit_total:,}"),
+        ("Against raw RGB", f"{raw_bits / bit_total:.2f}×" if bit_total else "—"),
+    ))
+    st.html(H.data_table(
+        ["Component", "Blocks", "Symbols", "Bits", "Bytes"],
+        [[COMPONENTS[component], (f"{count:,}", "num"), (f"{symbols:,}", "num"),
+          (f"{bits:,}", "num"), (f"{(bits + 7) // 8:,}", "num")]
+         for component, (count, symbols, bits) in zip(range(3), totals)]))
+    st.caption("This section codes the same quantised coefficients the payload above carries, but "
+               "with the standard JPEG entropy coder, so its stream is the one a .jpg file would "
+               "hold. The stream this dashboard actually transmits is the run-pair payload shown "
+               "in the next section; the two are different coders over identical coefficients, "
+               "not two versions of one number.")
+
+    for trace in traces:
+        block = J.encode_block(trace.zigzag, component=trace.component,
+                               previous_dc=trace.previous_dc)
+        decoded, position = J.decode_block(block.bits, component=trace.component,
+                                           previous_dc=trace.previous_dc)
+        matches = decoded.zigzag == tuple(int(value) for value in trace.zigzag)
+        dc_table, ac_table = J.tables_for(trace.component)
+        label = COMPONENTS[trace.component]
+        st.markdown(f"**{label} · block {chosen}**")
+
+        st.markdown("**1. The quantised coefficients in zigzag order**")
+        st.html(H.coefficient_row(trace.zigzag))
+
+        st.markdown("**2. The DC coefficient, coded as a difference**")
+        common.metric_row((
+            ("DC of this block", f"{block.dc}"),
+            ("DC of the block before", f"{block.previous_dc}"),
+            ("Difference sent", f"{block.dc_difference:+d}"),
+            ("SIZE", f"{block.dc_size}"),
+        ))
+        st.html(H.data_table(
+            ["DC symbol", "Amplitude bits", f"{dc_table.name} code", "Bits written"],
+            [[(f"({block.dc_size})", "code"),
+              (f'<span class="mono">{block.dc_amplitude or "none"}</span>', "code"),
+              (f'<span class="mono">{block.dc_code}</span>', "code"),
+              (str(len(block.dc_code) + len(block.dc_amplitude)), "num")]]))
+        st.caption(f"SIZE {block.dc_size} means the difference needs {block.dc_size} bits: "
+                   + ("nothing is written for a difference of zero. " if block.dc_size == 0 else
+                      f"a positive value is written as plain binary and a negative one as its "
+                      f"one's complement, which gives {block.dc_amplitude}. ")
+                   + f"The SIZE is then coded with the {dc_table.name} table.")
+
+        st.markdown("**3. The AC coefficients, as RUN/SIZE symbols**")
+        rows = []
+        for index, event in enumerate(block.events, start=1):
+            if event.kind == "run-size":
+                rows.append([str(index), (str(event.run), "num"), (str(event.size), "num"),
+                             (f"{event.coefficient:+d}", "num"),
+                             (event.label, "code"),
+                             (f'<span class="mono">{event.amplitude}</span>', "code"),
+                             (f'<span class="mono">{event.code}</span>', "code"),
+                             (str(len(event.code) + len(event.amplitude)), "num")])
+            else:
+                rows.append([str(index), ("—", "num"), ("—", "num"), ("—", "num"),
+                             (event.label, "code"), ("—", "code"),
+                             (f'<span class="mono">{event.code}</span>', "code"),
+                             (str(len(event.code)), "num")])
+        st.html(H.data_table(
+            ["#", "RUN", "SIZE", "Coefficient", "Symbol", "Amplitude bits", "Huffman code",
+             "Bits"], rows))
+        zrl = sum(1 for event in block.events if event.kind == "zrl")
+        eob = sum(1 for event in block.events if event.kind == "eob")
+        st.caption(
+            f"RUN is how many zeros come before the coefficient, SIZE is how many bits its value "
+            f"needs. This block used {len(block.events)} AC symbols: {zrl} ZRL for sixteen zeros, "
+            f"{eob} EOB to end the block, and the rest RUN/SIZE pairs. ZRL is what makes a run "
+            "longer than fifteen zeros possible, and EOB says every coefficient left is zero.")
+
+        st.markdown("**4. The codes this block used**")
+        rows = [("DC", f"({block.dc_size})", dc_table.codes[block.dc_size])]
+        for symbol in dict.fromkeys(event.symbol for event in block.events):
+            rows.append(("AC", J.symbol_text(symbol), ac_table.codes[symbol]))
+        st.html(H.data_table(
+            ["Table", "Symbol", "Code", "Bits"],
+            [[(name, ""), (text, "code"), (f'<span class="mono">{word}</span>', "code"),
+              (str(len(word)), "num")] for name, text, word in rows]))
+        with st.expander(f"The full standard {ac_table.name} and {dc_table.name} tables"):
+            st.markdown(f"**{dc_table.name}**")
+            st.html(H.data_table(
+                ["Symbol", "Code", "Bits"],
+                [[(f"({symbol})", "code"), (f'<span class="mono">{word}</span>', "code"),
+                  (str(length), "num")] for symbol, word, length in dc_table.rows()]))
+            st.markdown(f"**{ac_table.name}**")
+            st.html(H.data_table(
+                ["Symbol", "Code", "Bits"],
+                [[(J.symbol_text(symbol), "code"), (f'<span class="mono">{word}</span>', "code"),
+                  (str(length), "num")] for symbol, word, length in ac_table.rows()]))
+            st.caption("These are the tables printed in the JPEG standard and used by every "
+                       "baseline file. The dashboard did not build them from this image.")
+
+        st.markdown("**5. This block's bit stream**")
+        common.bit_summary(block.bits, limit=400,
+                           note=f"{len(block.bits)} bits for this block · "
+                                f"{block.symbol_count} symbols · the DC code and its amplitude "
+                                "bits come first, then one code and its amplitude bits for each "
+                                "AC symbol.")
+
+        st.markdown("**6. Decoded back**")
+        st.html(H.token_row([f"DC({decoded.symbols[0]})"]
+                            + [J.symbol_text(symbol) for symbol in decoded.symbols[1:]]))
+        st.caption("The symbols the decoder read, in order.")
+        st.html(H.coefficient_row(decoded.zigzag))
+        st.caption(
+            "The reconstructed coefficients. They are identical to the quantised coefficients in "
+            "step 1: " + ("yes" if matches else "no, which would be a fault in the coder")
+            + f". The decoder used {position} of the {len(block.bits)} bits and stopped exactly at "
+            "the end of the block.")

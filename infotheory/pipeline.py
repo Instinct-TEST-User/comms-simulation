@@ -63,6 +63,8 @@ class CorrectionStatistics:
     newly_introduced_data_errors: int
     parity_bit_errors: int
     detected_uncorrectable_blocks: int = 0
+    blocks_with_one_error: int = 0
+    blocks_with_multiple_errors: int = 0
     remaining_data_error_positions: tuple[int, ...] = ()
     newly_introduced_data_error_positions: tuple[int, ...] = ()
     parity_error_positions: tuple[int, ...] = ()
@@ -293,6 +295,13 @@ def _measure_correction(
     fixed = wrong_before & ~wrong_after
     introduced = wrong_after & ~wrong_before
 
+    # How many channel errors each codeword actually carried. This is the
+    # sender's ground truth, so the dashboard can separate the blocks a code
+    # can repair from the blocks it can only detect.
+    per_block_errors = (got_cw != sent_cw).sum(axis=1)
+    one_error_blocks = int(np.count_nonzero(per_block_errors == 1))
+    multiple_error_blocks = int(np.count_nonzero(per_block_errors > 1))
+
     def first(mask: np.ndarray) -> tuple[int, ...]:
         return tuple(int(i) for i in np.flatnonzero(mask)[:diagnostic_limit])
 
@@ -313,6 +322,7 @@ def _measure_correction(
     return CorrectionStatistics(
         status, before, before / n if n else 0.0, corrected, remaining,
         int(introduced.sum()), int(parity_wrong.sum()), detected_uncorrectable_blocks,
+        one_error_blocks, multiple_error_blocks,
         first(wrong_after), first(introduced), first(parity_wrong.reshape(-1)),
     )
 

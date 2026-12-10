@@ -15,6 +15,31 @@ from views import html as H
 MAX_TABLE_SYMBOLS = 40
 
 
+def _decode_steps(bits: str, codebook: dict[str, str], *, limit: int = 24):
+    """Read the received bits one codeword at a time, as the decoder does.
+
+    Each step is (number, start bit index, code read, symbol, text so far). The
+    walk stops at the limit or when the bits stop matching any codeword.
+    """
+    by_word = {word: symbol for symbol, word in codebook.items()}
+    longest = max((len(word) for word in by_word), default=0)
+    steps, buffer, start = [], "", 0
+    for index, bit in enumerate(bits):
+        buffer += bit
+        if buffer in by_word:
+            steps.append((len(steps) + 1, start, buffer, by_word[buffer]))
+            buffer, start = "", index + 1
+            if len(steps) >= limit:
+                break
+        elif len(buffer) > longest:
+            break
+    text, rows = "", []
+    for number, begin, code, symbol in steps:
+        text += symbol
+        rows.append((number, begin, code, symbol, text))
+    return rows
+
+
 def _length_expression(counts: dict[str, int], codebook: dict[str, str]) -> str:
     """Write the average length grouped by code length, as the lecture does."""
     total = sum(counts.values())
@@ -83,13 +108,29 @@ def render(original: str, result, *, algorithm_key: str) -> None:
     with st.container(key="text_shannon_fano"):
         st.subheader("Shannon-Fano coding")
         st.caption(
-            "Order the symbols by descending probability, split them into two groups whose "
-            "probabilities are as close as possible, give 0 to the upper group and 1 to the "
-            "lower, and repeat inside every group that still holds more than one symbol. A box "
-            "in the coding steps marks each group at each level; a rule across the left columns "
-            "marks where a group holding more than one symbol ends.")
+            "Write the symbols in one column, most frequent first. Join the two smallest totals, "
+            "write the merged total as a new row at the bottom, and repeat until one row holds "
+            "everything. On a tie the row that comes first keeps its place, which decides both "
+            "which two rows are joined and which of them takes the 0 branch. The code is then "
+            "read off the merged tree: 0 for the upper branch and 1 for the lower. This is the "
+            "method of the written solutions; the table below shows the code, and the merges are "
+            "listed underneath it.")
         st.html(f'<div class="tablewrap">{H.shannon_fano_table(sf_tree, counts, total)}</div>')
+        st.markdown("**The merges, in order**")
+        if sf_tree.merges:
+            st.html(f'<div class="tablewrap">{H.merge_steps_table(sf_tree.merges)}</div>')
+            st.caption(f"{len(sf_tree.merges)} merges turn {len(counts)} symbols into one tree. "
+                       "A row that appears in both a merge and a later merge is a total carried "
+                       "down the column.")
+        else:
+            st.caption("One symbol needs no merge: its codeword is 0.")
         _summary(shannon_fano)
+        st.caption(
+            "Joining the two smallest totals each time is the same rule the Huffman encoder "
+            "uses, so both codes reach the same average length: "
+            f"L = {shannon_fano.statistics.average_code_length:.4f} bits per symbol here and "
+            f"{huffman.statistics.average_code_length:.4f} for Huffman. The codewords themselves "
+            "differ, because the two builders break ties in a different order.")
 
     # 4. Huffman
     with st.container(key="text_huffman"):
@@ -147,33 +188,76 @@ def render(original: str, result, *, algorithm_key: str) -> None:
         st.subheader("Hamming decoding")
         common.hamming_decode_section(result, key_prefix="text")
 
-    # 9. extended (8,4) code
-    with st.container(key="text_hamming_84"):
-        st.subheader("Hamming (8,4): the extra bit that detects two errors")
-        common.extended_hamming_section(selected.encoded_bits, key_prefix="text",
-                                        mode=result.hamming_mode)
+    # 9. extended (8,4) code, only while the chain actually runs it
+    if result.hamming_mode == "8,4":
+        with st.container(key="text_hamming_84"):
+            st.subheader("Hamming (8,4): the extra bit that detects two errors")
+            common.extended_hamming_section(selected.encoded_bits, key_prefix="text",
+                                            mode=result.hamming_mode)
 
     # 10. source decoding
     with st.container(key="text_source_decode"):
         st.subheader("Source decoding")
-        recovered = result.coded.reception.output
-        direct = result.direct.reception.output
-        if isinstance(recovered, str):
-            changed = sum(1 for a, b in zip(original, recovered) if a != b)
-            changed += abs(len(original) - len(recovered))
-            st.caption(f"{len(recovered):,} characters recovered · {changed:,} differ from the "
-                       "message that was sent. The decoder walks the codewords from left to "
-                       "right and never needs to look ahead.")
-            st.html(H.text_panel(recovered, reference=original))
+        corrected_text = result.coded.reception.output
+        uncorrected_text = result.direct.reception.output
+        st.caption(
+            "The decoder holds the same table the encoder used and reads the received bits from "
+            "left to right. It never looks ahead: it keeps taking bits until they match a "
+            "codeword in the table, writes that symbol out, and starts again. That works because "
+            "no codeword is the beginning of another one.")
+
+        st.markdown("**The table the decoder works from, code first**")
+        table_columns = st.columns(2)
+        for column, (name, encoding) in zip(table_columns,
+                                            (("Shannon-Fano", shannon_fano), ("Huffman", huffman))):
+            with column:
+                st.markdown(f"**{name}**" + (" · the stream above"
+                                             if name == selected_name else ""))
+                rows = sorted(((word, symbol, counts[symbol] / total)
+                               for symbol, word in encoding.codebook.items()),
+                              key=lambda row: (len(row[0]), row[0]))
+                st.html(f'<div class="tablewrap">{H.code_to_symbol_table(rows)}</div>')
+        st.caption(f"The bits arriving from the Hamming decoder are read with the {selected_name} "
+                   "table, because that is the code the message was sent with. The other table "
+                   "belongs to the other algorithm and would not decode this stream.")
+
+        st.markdown("**Recovered before correction**")
+        if isinstance(uncorrected_text, str):
+            changed = sum(1 for a, b in zip(original, uncorrected_text) if a != b)
+            changed += abs(len(original) - len(uncorrected_text))
+            st.caption(f"The same received bits, with the data positions read exactly as they "
+                       f"arrived and no repair: {len(uncorrected_text):,} characters, "
+                       f"{changed:,} of them different from the message.")
+            st.html(H.text_panel(uncorrected_text, reference=original))
+        else:
+            st.caption("Without correction the received bits do not decode into text at all.")
+
+        st.markdown("**Recovered after correction**")
+        if isinstance(corrected_text, str):
+            changed = sum(1 for a, b in zip(original, corrected_text) if a != b)
+            changed += abs(len(original) - len(corrected_text))
+            st.caption(f"After the Hamming decoder: {len(corrected_text):,} characters, "
+                       f"{changed:,} of them different from the message.")
+            st.html(H.text_panel(corrected_text, reference=original))
         else:
             st.caption("The corrected stream could not be decoded into text.")
-        if isinstance(direct, str):
-            direct_changed = sum(1 for a, b in zip(original, direct) if a != b)
-            direct_changed += abs(len(original) - len(direct))
-            st.caption(f"Without correction the same received bits give {direct_changed:,} "
-                       "changed characters.")
-        st.markdown("**Recovered message**")
-        st.html(H.text_panel(recovered if isinstance(recovered, str) else ""))
+
+        st.markdown("**Show steps**")
+        show = st.toggle("Walk through the first codewords", key="text_show_steps",
+                         help="Read the corrected bits one codeword at a time and show what the "
+                              "table gave back for each one.")
+        if show:
+            bits = result.coded.reception.hamming.data_bits if result.coded.reception.hamming else ""
+            steps = _decode_steps(bits, selected.codebook, limit=24)
+            if not steps:
+                st.caption("There is nothing to walk through: the corrected stream is empty.")
+            else:
+                st.html(f'<div class="tablewrap">{H.decode_steps_table(steps)}</div>')
+                st.caption(f"The first {len(steps)} symbols of "
+                           f"{len(corrected_text) if isinstance(corrected_text, str) else 0:,}. "
+                           "Each row is one codeword: where it started in the corrected bit "
+                           "stream, the bits read, the symbol the table gave for them, and the "
+                           "text built up so far.")
 
     # 11. reconstruction
     with st.container(key="text_reconstruction"):

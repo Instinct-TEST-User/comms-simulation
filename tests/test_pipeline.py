@@ -34,6 +34,29 @@ def _inject_flips(*positions, coded=()):
 
 
 class PipelineTests(unittest.TestCase):
+    def test_correction_statistics_separate_one_error_from_many(self):
+        """A block the code can repair and a block it cannot are counted apart."""
+        text = "correction statistics"
+        # One flip in codeword 0 and two flips in codeword 1 of the same stream.
+        with _inject_flips(0, 8, 9):
+            result = pipeline.transmit_text(text, "huffman", diagnostic_limit=4,
+                                            hamming_diagnostic_limit=0)
+        stats = result.correction
+        self.assertEqual(result.coded.channel.error_count, 3)
+        self.assertEqual(stats.blocks_with_one_error, 1)
+        self.assertEqual(stats.blocks_with_multiple_errors, 1)
+        self.assertGreater(stats.data_errors_before, 0)
+
+    def test_extended_mode_counts_the_same_way(self):
+        """The counters do not depend on which Hamming code the chain ran."""
+        with _inject_flips(0, 9, 10):
+            result = pipeline.transmit_text("extended", "huffman", hamming_mode="8,4",
+                                            diagnostic_limit=2, hamming_diagnostic_limit=0)
+        stats = result.correction
+        self.assertEqual(result.hamming_mode, "8,4")
+        self.assertEqual(stats.blocks_with_one_error, 1)
+        self.assertEqual(stats.blocks_with_multiple_errors, 1)
+
     def test_both_text_codecs_preserve_unicode_through_all_paths(self):
         text = "  Arabic \u0645\u0631\u062d\u0628\u0627\r\n e\u0301\U0001f642 "
         for algorithm, codec in (("shannon-fano", CodecID.SHANNON_FANO), ("huffman", CodecID.HUFFMAN)):

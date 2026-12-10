@@ -19,26 +19,36 @@ ALGORITHMS = ("shannon-fano", "huffman")
 
 
 class ShannonFanoTests(unittest.TestCase):
-    def test_splits_by_total_frequency(self):
-        # The first symbol alone weighs as much as the four others combined.
+    """The written-solution method: sort, then merge the two smallest totals."""
+
+    def test_merges_the_two_smallest_until_one_node_is_left(self):
+        # b+c = 4, then d+e = 4, then the two 4s, then that 8 with a.
         frequencies = {"a": 8, "b": 2, "c": 2, "d": 2, "e": 2}
         codebook = build_shannon_fano_codebook(frequencies)
         self.assertEqual(codebook, {"a": "0", "b": "100", "c": "101", "d": "110", "e": "111"})
         validate_prefix_codebook(codebook)
 
-    def test_chooses_earliest_split_on_tie(self):
-        # Either 4 vs 6 or 6 vs 4 has the same frequency difference.
+    def test_first_row_wins_a_tie(self):
+        # d pairs with a, the row above it, not with the merged b+c row below.
         frequencies = {"d": 2, "a": 4, "c": 2, "b": 2}
-        expected = {"a": "0", "b": "10", "c": "110", "d": "111"}
+        expected = {"a": "10", "b": "00", "c": "01", "d": "11"}
         self.assertEqual(build_shannon_fano_codebook(frequencies), expected)
         self.assertEqual(build_shannon_fano_codebook(dict(reversed(frequencies.items()))), expected)
 
-    def test_can_split_just_above_midpoint(self):
+    def test_merged_row_sits_below_the_original_rows(self):
         frequencies = {"a": 4, "b": 4, "c": 3, "d": 2}
         self.assertEqual(
             build_shannon_fano_codebook(frequencies),
-            {"a": "00", "b": "01", "c": "10", "d": "11"},
+            {"a": "10", "b": "11", "c": "00", "d": "01"},
         )
+
+    def test_a_symbol_beats_a_merged_node_of_the_same_weight(self):
+        self.assertEqual(build_shannon_fano_codebook({"a": 2, "b": 1, "c": 1}),
+                         {"a": "0", "b": "10", "c": "11"})
+
+    def test_equal_counts_merge_in_row_order(self):
+        self.assertEqual(build_shannon_fano_codebook({"a": 1, "b": 1, "c": 1, "d": 1}),
+                         {"a": "00", "b": "01", "c": "10", "d": "11"})
 
     def test_rejects_invalid_frequencies(self):
         for count in (0, -1, 1.5, True):
@@ -131,8 +141,9 @@ class TextCodecTests(unittest.TestCase):
         original = "AAAABBC"
         probabilities = (4 / 7, 2 / 7, 1 / 7)
         entropy = -sum(p * log2(p) for p in probabilities)
-        # Shannon-Fano and Huffman both reach 1, 2, 2 bits here. The Shannon
-        # code rounds the last length up to 3, so its payload is 11 bits.
+        # Shannon-Fano and Huffman both merge the two smallest totals, so both
+        # reach 1, 2, 2 bits here. The Shannon code rounds the last length up
+        # to 3, so its payload is 11 bits.
         lengths = {"shannon-fano": (1, 2, 2), "huffman": (1, 2, 2), "shannon": (1, 2, 3)}
         for algorithm in ALGORITHMS:
             with self.subTest(algorithm=algorithm):
