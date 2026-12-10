@@ -18,7 +18,10 @@ def number(value, places: int = 4) -> str:
         return "Unavailable"
     if isinf(value):
         return "∞"
-    return f"{value:.{places}g}"
+    text = f"{value:.{places}g}"
+    if text.startswith("-") and float(text) == 0.0:
+        text = text[1:]
+    return text
 
 
 def metric_row(items) -> None:

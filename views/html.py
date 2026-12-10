@@ -82,7 +82,10 @@ def matrix_grid(values, *, caption: str | None = None, digits: int = 0,
         cells = []
         for column_index, value in enumerate(row):
             mark = " class=\"dc\"" if highlight == (row_index, column_index) else ""
-            cells.append(f"<td{mark}>{value:.{digits}f}</td>")
+            text = f"{value:.{digits}f}"
+            if text.startswith("-") and float(text) == 0.0:
+                text = text[1:]
+            cells.append(f"<td{mark}>{text}</td>")
         rows.append("<tr>" + "".join(cells) + "</tr>")
     body = "".join(rows)
     size = " small" if small else ""

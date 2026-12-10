@@ -84,6 +84,8 @@ def section(page: Page, key: str):
 
 
 def shot_sections(page: Page, keys, prefix: str) -> None:
+    page.wait_for_selector(f".st-key-{keys[0]}", timeout=240000)
+    settle(page, timeout=240)
     for index, key in enumerate(keys, start=1):
         target = section(page, key)
         if not target.count():
@@ -101,7 +103,8 @@ def set_text(page: Page, value: str) -> None:
 
 
 def click_run(page: Page, which: int = 0) -> None:
-    page.locator("[data-testid='stForm']").nth(which).locator("button").first.click()
+    form = page.locator("[data-testid='stForm']").nth(which)
+    form.get_by_role("button", name="Run transmission").click()
     settle(page, timeout=180)
 
 
@@ -132,8 +135,7 @@ def scenario_image(page: Page) -> None:
     page.get_by_role("tab", name="Image").click()
     settle(page)
     shot(page, "image-00-input")
-    uploader = page.locator("input[type='file']").first
-    uploader.set_input_files(str(SAMPLE))
+    page.locator("[data-testid='stFileUploaderDropzoneInput']").first.set_input_files(str(SAMPLE))
     page.wait_for_timeout(4000)
     settle(page)
     click_run(page, 1)
@@ -144,8 +146,7 @@ def scenario_zoom(page: Page) -> None:
     open_page(page)
     page.get_by_role("tab", name="Image").click()
     settle(page)
-    uploader = page.locator("input[type='file']").first
-    uploader.set_input_files(str(SAMPLE))
+    page.locator("[data-testid='stFileUploaderDropzoneInput']").first.set_input_files(str(SAMPLE))
     page.wait_for_timeout(4000)
     settle(page)
     click_run(page, 1)
