@@ -182,7 +182,8 @@ def channel_section(result, *, key_prefix: str) -> None:
                        "Noise sample n": wave.noise_samples,
                        "Received y = x + n": wave.noisy_symbols,
                        "Decision threshold": np.zeros(kept)},
-                      x_label="Symbol index", y_label="Amplitude", height=250)
+                      x_label="Symbol index", y_label="Amplitude", height=250,
+                      color=["#2E9E5B", "#83C9FF", "#FF2B2B", "#0068C9"])
         st.caption(f"One noise sample is drawn from a Gaussian of standard deviation σ "
                    f"{number(wave.noise_stddev)} for every symbol and added to it. A symbol that "
                    "crosses the zero line is decided as the other bit, which is what a channel "
@@ -194,7 +195,7 @@ def channel_section(result, *, key_prefix: str) -> None:
 
     if kept:
         rows = []
-        for index in range(min(kept, 10)):
+        for index in range(min(kept, 16)):
             sent = "0" if wave.transmitted_symbols[index] > 0 else "1"
             received = wave.received_bits[index] if index < len(wave.received_bits) else "?"
             wrong = sent != received

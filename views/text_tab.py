@@ -104,68 +104,68 @@ def render(original: str, result, *, algorithm_key: str) -> None:
             + (f" Showing the {MAX_TABLE_SYMBOLS} most frequent of {len(ordered)} symbols."
                if len(ordered) > MAX_TABLE_SYMBOLS else ""))
 
-    # 3. Shannon-Fano
-    with st.container(key="text_shannon_fano"):
-        st.subheader("Shannon-Fano coding")
-        st.caption(
-            "Write the symbols in one column, most frequent first. Join the two smallest totals, "
-            "write the merged total as a new row at the bottom, and repeat until one row holds "
-            "everything. On a tie the row that comes first keeps its place, which decides both "
-            "which two rows are joined and which of them takes the 0 branch. The code is then "
-            "read off the merged tree: 0 for the upper branch and 1 for the lower. This is the "
-            "method of the written solutions; the table below shows the code, and the merges are "
-            "listed underneath it.")
-        st.html(f'<div class="tablewrap">{H.shannon_fano_table(sf_tree, counts, total)}</div>')
-        st.markdown("**The merges, in order**")
-        if sf_tree.merges:
-            st.html(f'<div class="tablewrap">{H.merge_steps_table(sf_tree.merges)}</div>')
-            st.caption(f"{len(sf_tree.merges)} merges turn {len(counts)} symbols into one tree. "
-                       "A row that appears in both a merge and a later merge is a total carried "
-                       "down the column.")
-        else:
-            st.caption("One symbol needs no merge: its codeword is 0.")
-        _summary(shannon_fano)
-        st.caption(
-            "Joining the two smallest totals each time is the same rule the Huffman encoder "
-            "uses, so both codes reach the same average length: "
-            f"L = {shannon_fano.statistics.average_code_length:.4f} bits per symbol here and "
-            f"{huffman.statistics.average_code_length:.4f} for Huffman. The codewords themselves "
-            "differ, because the two builders break ties in a different order.")
+    # 3. Shannon-Fano, only while it is the chosen algorithm
+    if algorithm_key == "shannon-fano":
+        with st.container(key="text_shannon_fano"):
+            st.subheader("Shannon-Fano coding")
+            st.caption(
+                "Write the symbols in one column, most frequent first. Join the two smallest totals, "
+                "write the merged total as a new row at the bottom, and repeat until one row holds "
+                "everything. On a tie the row that comes first keeps its place, which decides both "
+                "which two rows are joined and which of them takes the 0 branch. The code is then "
+                "read off the merged tree: 0 for the upper branch and 1 for the lower. This is the "
+                "method of the written solutions; the table below shows the code, and the merges are "
+                "listed underneath it.")
+            st.html(f'<div class="tablewrap">{H.shannon_fano_table(sf_tree, counts, total)}</div>')
+            st.markdown("**The merges, in order**")
+            if sf_tree.merges:
+                st.html(f'<div class="tablewrap">{H.merge_steps_table(sf_tree.merges)}</div>')
+                st.caption(f"{len(sf_tree.merges)} merges turn {len(counts)} symbols into one tree. "
+                           "A row that appears in both a merge and a later merge is a total carried "
+                           "down the column.")
+            else:
+                st.caption("One symbol needs no merge: its codeword is 0.")
+            _summary(shannon_fano)
+            st.caption(
+                "Joining the two smallest totals each time is the same rule the Huffman encoder "
+                "uses, so both codes reach the same average length: "
+                f"L = {shannon_fano.statistics.average_code_length:.4f} bits per symbol here and "
+                f"{huffman.statistics.average_code_length:.4f} for Huffman. The codewords themselves "
+                "differ, because the two builders break ties in a different order.")
 
-    # 4. Huffman
-    with st.container(key="text_huffman"):
-        st.subheader("Huffman coding")
-        st.caption(
-            "Merge the two smallest probabilities, write the merged total at the junction, and "
-            "repeat until one node holds everything. The upper branch is 0 and the lower branch "
-            "is 1, so each symbol's codeword is read from the root back to its leaf.")
-        if huffman_tree is None:
-            st.caption("The message is empty, so there is no tree to draw.")
-        else:
-            leaves = sum(1 for _ in huffman_tree.leaves())
-            row = 30 if leaves <= 16 else 22 if leaves <= 28 else 16
-            st.html(H.huffman_tree_html(huffman_tree, counts, total, row=row))
-            st.html(f'<div class="tablewrap">'
-                    f'{H.huffman_code_table(huffman_tree, counts, total)}</div>')
-            _summary(huffman)
+    # 4. Huffman, only while it is the chosen algorithm
+    if algorithm_key == "huffman":
+        with st.container(key="text_huffman"):
+            st.subheader("Huffman coding")
+            st.caption(
+                "Merge the two smallest probabilities, write the merged total at the junction, and "
+                "repeat until one node holds everything. The upper branch is 0 and the lower branch "
+                "is 1, so each symbol's codeword is read from the root back to its leaf.")
+            if huffman_tree is None:
+                st.caption("The message is empty, so there is no tree to draw.")
+            else:
+                leaves = sum(1 for _ in huffman_tree.leaves())
+                row = 30 if leaves <= 16 else 22 if leaves <= 28 else 16
+                st.html(H.huffman_tree_html(huffman_tree, counts, total, row=row))
+                st.html(f'<div class="tablewrap">'
+                        f'{H.huffman_code_table(huffman_tree, counts, total)}</div>')
+                _summary(huffman)
 
     # 5. bit streams
     with st.container(key="text_bitstreams"):
         st.subheader("Encoded bit streams")
         fixed_bits = max(1, ceil(log2(len(counts)))) * len(original) if counts else 0
-        rows = []
-        for name, encoding in (("Shannon-Fano", shannon_fano), ("Huffman", huffman)):
-            bits = len(encoding.encoded_bits)
-            rows.append({
-                "Code": name,
-                "Bits": bits,
-                "Bits per symbol": f"{bits / len(original):.4f}" if original else "—",
-                f"Fixed {max(1, ceil(log2(len(counts)))) if counts else 1}-bit bits": fixed_bits,
-                "Saving": f"{100 * (1 - bits / fixed_bits):.2f}%" if fixed_bits else "—",
-            })
+        bits = len(selected.encoded_bits)
+        rows = [{
+            "Code": selected_name,
+            "Bits": bits,
+            "Bits per symbol": f"{bits / len(original):.4f}" if original else "—",
+            f"Fixed {max(1, ceil(log2(len(counts)))) if counts else 1}-bit bits": fixed_bits,
+            "Saving": f"{100 * (1 - bits / fixed_bits):.2f}%" if fixed_bits else "—",
+        }]
         st.dataframe(rows, hide_index=True)
         st.caption(f"The {selected_name} stream is the one Hamming encodes and the channel "
-                   "carries; the other is here for comparison.")
+                   "carries.")
         st.markdown(f"**{selected_name} stream**")
         common.bit_summary(selected.encoded_bits, limit=240,
                            note=f"{len(selected.encoded_bits):,} bits · showing the first "
@@ -206,20 +206,14 @@ def render(original: str, result, *, algorithm_key: str) -> None:
             "codeword in the table, writes that symbol out, and starts again. That works because "
             "no codeword is the beginning of another one.")
 
-        st.markdown("**The table the decoder works from, code first**")
-        table_columns = st.columns(2)
-        for column, (name, encoding) in zip(table_columns,
-                                            (("Shannon-Fano", shannon_fano), ("Huffman", huffman))):
-            with column:
-                st.markdown(f"**{name}**" + (" · the stream above"
-                                             if name == selected_name else ""))
-                rows = sorted(((word, symbol, counts[symbol] / total)
-                               for symbol, word in encoding.codebook.items()),
-                              key=lambda row: (len(row[0]), row[0]))
-                st.html(f'<div class="tablewrap">{H.code_to_symbol_table(rows)}</div>')
-        st.caption(f"The bits arriving from the Hamming decoder are read with the {selected_name} "
-                   "table, because that is the code the message was sent with. The other table "
-                   "belongs to the other algorithm and would not decode this stream.")
+        st.markdown(f"**The {selected_name} table the decoder works from, code first**")
+        rows = sorted(((word, symbol, counts[symbol] / total)
+                       for symbol, word in selected.codebook.items()),
+                      key=lambda row: (len(row[0]), row[0]))
+        st.html(f'<div class="tablewrap">{H.code_to_symbol_table(rows)}</div>')
+        st.caption(f"The bits arriving from the Hamming decoder are read with this table, because "
+                   f"it is the {selected_name} code the message was sent with. No other table is "
+                   "shown, since only one code is carried.")
 
         st.markdown("**Recovered before correction**")
         if isinstance(uncorrected_text, str):

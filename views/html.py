@@ -231,27 +231,55 @@ LABEL_WIDTH = 168
 
 
 def _place(root, row: int = ROW):
-    """Give every node a drawing position: leaves on the left, root on the right."""
-    leaves = []
-    pending = [(root, 0)]
-    while pending:
-        node, depth = pending.pop()
-        if node.is_leaf:
-            leaves.append((node, depth))
-            continue
-        pending.append((node.one, depth + 1))
-        pending.append((node.zero, depth + 1))
-    leaves.sort(key=lambda pair: (-pair[0].weight, pair[0].order))
+    """Give every node a drawing position: leaves on the left, root on the right.
+
+    Two merges can fall on the same point when their children sit at the same
+    heights, so a merge that would land on an occupied spot is moved down and
+    to the right until it is clear. Nothing is ever drawn on top of anything
+    else, which is what keeps each junction's two branches readable.
+    """
+    leaves = _leaves_in_order(root)
 
     position = {}
-    for index, (node, _depth) in enumerate(leaves):
+    for index, node in enumerate(leaves):
         position[id(node)] = (0.0, float(index * row))
+
+    taken: list[tuple[float, float]] = []
+
+    def clashes(x: float, y: float) -> bool:
+        return any(abs(x - other_x) < 46 and abs(y - other_y) < 24
+                   for other_x, other_y in taken)
+
     for node in sorted((item for item in _internal(root)), key=lambda item: item.order):
         zero, one = node.children()
         x = max(position[id(zero)][0], position[id(one)][0]) + GAP
         y = (position[id(zero)][1] + position[id(one)][1]) / 2
+        for _ in range(40):
+            if not clashes(x, y):
+                break
+            x += 26
+            y += row / 2
+        taken.append((x, y))
         position[id(node)] = (x, y)
     return leaves, position
+
+
+def _leaves_in_order(root):
+    """The leaves in the order the tree joins them, so no two wires cross.
+
+    Reading the tree left to right puts the two children of every merge next
+    to each other, which is what makes each junction's 0 and 1 unambiguous.
+    """
+    found = []
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        if node.is_leaf:
+            found.append(node)
+            continue
+        pending.append(node.one)
+        pending.append(node.zero)
+    return found
 
 
 def _internal(root):
@@ -268,10 +296,11 @@ def _internal(root):
 def huffman_tree_html(root, counts: dict[str, int], total: int, *, row: int = ROW) -> str:
     """Draw the merge diagram: probabilities on the left, merges to the right.
 
-    The layout follows lecture 6-7 slide 20: leaves sit in one column in
-    descending probability order, each merge sits to the right of both of its
-    children, the merged total is written at the junction, and the upper branch
-    of every merge carries 0 and the lower branch 1.
+    The layout follows lecture 6-7 slide 20: leaves sit in one column, each
+    merge sits to the right of both of its children with the merged total
+    written at the junction, and the upper branch of every merge carries 0 and
+    the lower branch 1. The leaves are ordered by the tree itself, so a merge's
+    two children are always neighbours and no wire crosses another.
     """
     if root.is_leaf:
         probability = counts[root.symbol] / total
@@ -282,13 +311,15 @@ def huffman_tree_html(root, counts: dict[str, int], total: int, *, row: int = RO
     leaves, position = _place(root, row)
     top = 16
     width = position[id(root)][0] + 120
-    height = top + (len(leaves) - 1) * row + 34
+    lowest = max([position[id(node)][1] for node in leaves]
+                 + [position[id(node)][1] for node in _internal(root)])
+    height = top + lowest + 34
     parts = []
 
     def px(value):
         return value + LABEL_WIDTH
 
-    for node, _depth in leaves:
+    for node in leaves:
         x, y = position[id(node)]
         probability = counts[node.symbol] / total
         parts.append(
@@ -301,7 +332,7 @@ def huffman_tree_html(root, counts: dict[str, int], total: int, *, row: int = RO
         x, y = position[id(node)]
         zero, one = node.children()
         junction = x - 34
-        ys = [position[id(child)][1] + top for child in (zero, one)]
+        ys = [position[id(child)][1] + top for child in (zero, one)] + [y + top]
         for child, bit in ((zero, "0"), (one, "1")):
             child_x, child_y = position[id(child)]
             child_y += top
