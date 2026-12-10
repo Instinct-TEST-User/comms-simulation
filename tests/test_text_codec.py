@@ -10,6 +10,7 @@ from infotheory.text_codec import (
     decode_utf8,
     encode_text,
     round_trip_text,
+    shannon_fano_tree,
     symbol_frequencies,
     symbol_probabilities,
 )
@@ -19,36 +20,46 @@ ALGORITHMS = ("shannon-fano", "huffman")
 
 
 class ShannonFanoTests(unittest.TestCase):
-    """The written-solution method: sort, then merge the two smallest totals."""
+    """The split method: divide each ordered group at its closest totals."""
 
-    def test_merges_the_two_smallest_until_one_node_is_left(self):
-        # b+c = 4, then d+e = 4, then the two 4s, then that 8 with a.
+    def test_splits_at_the_closest_totals_until_one_symbol_is_left(self):
+        # a alone is the closest first cut (8 against 8), then b+c against d+e.
         frequencies = {"a": 8, "b": 2, "c": 2, "d": 2, "e": 2}
         codebook = build_shannon_fano_codebook(frequencies)
         self.assertEqual(codebook, {"a": "0", "b": "100", "c": "101", "d": "110", "e": "111"})
         validate_prefix_codebook(codebook)
 
-    def test_first_row_wins_a_tie(self):
-        # d pairs with a, the row above it, not with the merged b+c row below.
+    def test_earlier_cut_wins_when_two_divisions_are_equally_close(self):
+        # 4 against 6 and 6 against 4 are both two away from an even split.
         frequencies = {"d": 2, "a": 4, "c": 2, "b": 2}
-        expected = {"a": "10", "b": "00", "c": "01", "d": "11"}
+        expected = {"a": "0", "b": "10", "c": "110", "d": "111"}
         self.assertEqual(build_shannon_fano_codebook(frequencies), expected)
         self.assertEqual(build_shannon_fano_codebook(dict(reversed(frequencies.items()))), expected)
 
-    def test_merged_row_sits_below_the_original_rows(self):
-        frequencies = {"a": 4, "b": 4, "c": 3, "d": 2}
-        self.assertEqual(
-            build_shannon_fano_codebook(frequencies),
-            {"a": "10", "b": "11", "c": "00", "d": "01"},
-        )
-
-    def test_a_symbol_beats_a_merged_node_of_the_same_weight(self):
-        self.assertEqual(build_shannon_fano_codebook({"a": 2, "b": 1, "c": 1}),
+    def test_a_division_never_leaves_one_side_empty(self):
+        # The cut stays inside the group even when one symbol outweighs the rest.
+        self.assertEqual(build_shannon_fano_codebook({"a": 97, "b": 1, "c": 1}),
                          {"a": "0", "b": "10", "c": "11"})
 
-    def test_equal_counts_merge_in_row_order(self):
+    def test_evenly_likely_symbols_split_down_the_middle(self):
         self.assertEqual(build_shannon_fano_codebook({"a": 1, "b": 1, "c": 1, "d": 1}),
                          {"a": "00", "b": "01", "c": "10", "d": "11"})
+
+    def test_partner_example_from_the_screenshot(self):
+        # A .3333, B .2667, C .2, D .1333, E .0667: A+B is .6 against .4, the
+        # closest split, then A|B, then C|DE, then D|E.
+        frequencies = {"A": 3333, "B": 2667, "C": 2000, "D": 1333, "E": 667}
+        tree = shannon_fano_tree(frequencies)
+        self.assertEqual(tree.codewords(),
+                         {"A": "00", "B": "01", "C": "10", "D": "110", "E": "111"})
+        self.assertEqual([(step.upper_symbols, step.lower_symbols) for step in tree.splits],
+                         [(('A', 'B'), ('C', 'D', 'E')),
+                          (('A',), ('B',)),
+                          (('C',), ('D', 'E')),
+                          (('D',), ('E',))])
+        encoding = encode_text("AAAAABBBBCCCDDE", "shannon-fano")
+        self.assertEqual(encoding.codebook, tree.codewords())
+        self.assertAlmostEqual(encoding.statistics.average_code_length, 2.2)
 
     def test_rejects_invalid_frequencies(self):
         for count in (0, -1, 1.5, True):

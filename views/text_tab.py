@@ -109,29 +109,32 @@ def render(original: str, result, *, algorithm_key: str) -> None:
         with st.container(key="text_shannon_fano"):
             st.subheader("Shannon-Fano coding")
             st.caption(
-                "Write the symbols in one column, most frequent first. Join the two smallest totals, "
-                "write the merged total as a new row at the bottom, and repeat until one row holds "
-                "everything. On a tie the row that comes first keeps its place, which decides both "
-                "which two rows are joined and which of them takes the 0 branch. The code is then "
-                "read off the merged tree: 0 for the upper branch and 1 for the lower. This is the "
-                "method of the written solutions; the table below shows the code, and the merges are "
-                "listed underneath it.")
+                "Write the symbols in one column, most frequent first. Divide the column into two "
+                "non-empty groups whose totals are as close as possible, give the upper group 0 and "
+                "the lower group 1, then divide each group the same way until every group holds one "
+                "symbol. When two divisions are equally close, the earlier cut wins, so the more "
+                "probable symbols stay in the smaller upper group. Each codeword is the bits of the "
+                "divisions that reached its symbol, read from the top of the recursion down. The table "
+                "below shows the code; every division is listed underneath it.")
             st.html(f'<div class="tablewrap">{H.shannon_fano_table(sf_tree, counts, total)}</div>')
-            st.markdown("**The merges, in order**")
-            if sf_tree.merges:
-                st.html(f'<div class="tablewrap">{H.merge_steps_table(sf_tree.merges)}</div>')
-                st.caption(f"{len(sf_tree.merges)} merges turn {len(counts)} symbols into one tree. "
-                           "A row that appears in both a merge and a later merge is a total carried "
-                           "down the column.")
+            st.markdown("**The divisions, in order**")
+            if sf_tree.splits:
+                st.html(f'<div class="tablewrap">{H.split_steps_table(sf_tree.splits, total)}</div>')
+                st.caption(f"{len(sf_tree.splits)} divisions turn {len(counts)} symbols into "
+                           f"{len(counts)} codewords. A group that appears in a later step is one of "
+                           "the two halves of an earlier step; a group of one symbol is not divided "
+                           "again. Each row gives the counts and the probabilities on both sides of "
+                           "the cut.")
             else:
-                st.caption("One symbol needs no merge: its codeword is 0.")
+                st.caption("One symbol needs no division: its codeword is 0.")
             _summary(shannon_fano)
             st.caption(
-                "Joining the two smallest totals each time is the same rule the Huffman encoder "
-                "uses, so both codes reach the same average length: "
-                f"L = {shannon_fano.statistics.average_code_length:.4f} bits per symbol here and "
-                f"{huffman.statistics.average_code_length:.4f} for Huffman. The codewords themselves "
-                "differ, because the two builders break ties in a different order.")
+                "Splitting at the closest totals is not the same rule as Huffman's merge of the two "
+                "smallest totals, so the two codes can differ in length as well as in their "
+                "codewords: L = "
+                f"{shannon_fano.statistics.average_code_length:.4f} bits per symbol here and "
+                f"{huffman.statistics.average_code_length:.4f} for Huffman. Both are prefix codes, "
+                "so both decode without loss.")
 
     # 4. Huffman, only while it is the chosen algorithm
     if algorithm_key == "huffman":

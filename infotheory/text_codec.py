@@ -70,20 +70,26 @@ def symbol_probabilities(frequencies: Mapping[str, int]) -> dict[str, float]:
 
 
 @dataclass(frozen=True, slots=True)
-class MergeStep:
-    """One merge of the Shannon-Fano construction.
+class SplitStep:
+    """One division of the Shannon-Fano construction.
 
-    The two nodes with the smallest totals are joined, and the merged node
-    carries their sum. The first node listed is the one that keeps the upper
-    row, which is the row the code gives the 0 branch to.
+    The group is already in decreasing-probability order and the cut is the
+    boundary whose two sides have the closest totals. The upper side takes bit
+    0 and the lower side bit 1, and each side is then divided in turn.
     """
 
     number: int
-    first_symbols: tuple[str, ...]
-    second_symbols: tuple[str, ...]
-    first_weight: int
-    second_weight: int
-    total: int
+    depth: int
+    symbols: tuple[str, ...]
+    upper_symbols: tuple[str, ...]
+    lower_symbols: tuple[str, ...]
+    upper_weight: int
+    lower_weight: int
+
+    @property
+    def weight(self) -> int:
+        """Total count of the group being divided."""
+        return self.upper_weight + self.lower_weight
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,10 +108,10 @@ class StepGroup:
 
 @dataclass(frozen=True, slots=True)
 class ShannonFanoTree:
-    """The ordered symbols, the merge history, and the code the merges produced."""
+    """The ordered symbols, the division history, and the code the divisions produced."""
 
     symbols: tuple[str, ...]
-    merges: tuple[MergeStep, ...]
+    splits: tuple[SplitStep, ...]
     codes: dict[str, str]
 
     @property
@@ -155,59 +161,59 @@ class ShannonFanoTree:
         return tuple(group for group in self.groups if group.level == level)
 
 
-def _merge_nodes(frequencies: Mapping[str, int]):
-    """Sort by decreasing frequency, then join the two smallest nodes.
+def _ordered_by_probability(frequencies: Mapping[str, int]) -> list[str]:
+    """Sort the symbols from the most to the least frequent."""
+    return sorted(frequencies, key=lambda symbol: (-frequencies[symbol], symbol))
 
-    This is the method the written solutions use: the symbols are written in
-    one column from the most to the least frequent, the two smallest totals are
-    joined, and the merged total is written as a new row at the bottom of the
-    column. On a tie the row that comes first keeps its place, which is what
-    decides both which two nodes are picked and which of them takes the 0
-    branch. The merged row is appended, so a tie against it goes to the
-    original rows above it.
+
+def _closest_cut(weights: list[int]) -> int:
+    """Number of symbols the upper group takes, at the closest split of the totals.
+
+    Every nonempty cut of the ordered group is compared, and the one whose two
+    sides differ least wins. When two cuts are equally close the earliest one
+    wins, which keeps the more probable symbols in the smaller upper group.
     """
-    symbols = sorted(frequencies, key=lambda symbol: (-frequencies[symbol], symbol))
-    nodes = [{"weight": frequencies[symbol], "symbols": (symbol,), "zero": None, "one": None}
-             for symbol in symbols]
-    merges = []
-    while len(nodes) > 1:
-        smallest = sorted(range(len(nodes)), key=lambda index: (nodes[index]["weight"], index))
-        first, second = sorted(smallest[:2])
-        upper, lower = nodes[first], nodes[second]
-        merged = {"weight": upper["weight"] + lower["weight"],
-                  "symbols": upper["symbols"] + lower["symbols"],
-                  "zero": upper, "one": lower}
-        merges.append(MergeStep(len(merges) + 1, upper["symbols"], lower["symbols"],
-                                upper["weight"], lower["weight"], merged["weight"]))
-        nodes = [node for index, node in enumerate(nodes) if index not in (first, second)]
-        nodes.append(merged)
-    return tuple(symbols), tuple(merges), (nodes[0] if nodes else None)
+    total = sum(weights)
+    running = list(accumulate(weights))
+    # The first cut whose upper side reaches half the total, and the cut below
+    # it, are the only two candidates for the closest split.
+    index = bisect_left(running, total, key=lambda value: 2 * value)
+    candidates = [cut for cut in (index, index + 1) if 1 <= cut <= len(weights) - 1]
+    return min(candidates, key=lambda cut: (abs(total - 2 * running[cut - 1]), cut))
 
 
-def _codes_from_root(root) -> dict[str, str]:
-    """Read every codeword off the merged tree: 0 for the upper child, 1 for the lower."""
-    if root is None:
-        return {}
-    if root["zero"] is None:
-        return {root["symbols"][0]: "0"}
-    codes = {}
-    pending = [(root, "")]
+def _divide_groups(frequencies: Mapping[str, int], symbols: list[str]):
+    """Divide each ordered group in two until every group holds one symbol.
+
+    The upper group is divided before the lower one, so the steps come out in
+    the order the recursion visits them, and the codeword of a symbol is the
+    path of 0 and 1 bits the divisions gave it.
+    """
+    codes: dict[str, str] = {}
+    splits = []
+    pending = [(tuple(symbols), "")] if symbols else []
     while pending:
-        node, word = pending.pop()
-        if node["zero"] is None:
-            codes[node["symbols"][0]] = word
+        group, word = pending.pop()
+        if len(group) == 1:
+            codes[group[0]] = word or "0"
             continue
-        pending.append((node["one"], word + "1"))
-        pending.append((node["zero"], word + "0"))
-    return codes
+        cut = _closest_cut([frequencies[symbol] for symbol in group])
+        upper, lower = group[:cut], group[cut:]
+        splits.append(SplitStep(len(splits) + 1, len(word) + 1, group, upper, lower,
+                                sum(frequencies[symbol] for symbol in upper),
+                                sum(frequencies[symbol] for symbol in lower)))
+        pending.append((lower, word + "1"))
+        pending.append((upper, word + "0"))
+    return tuple(splits), codes
 
 
 def shannon_fano_tree(frequencies: Mapping[str, int]) -> ShannonFanoTree:
-    """Return the ordered symbols, every merge, and the resulting code."""
+    """Return the ordered symbols, every division, and the resulting code."""
     if any(type(count) is not int or count <= 0 for count in frequencies.values()):
         raise ValueError("Frequencies must be positive integers.")
-    symbols, merges, root = _merge_nodes(frequencies)
-    return ShannonFanoTree(symbols, merges, _codes_from_root(root))
+    symbols = _ordered_by_probability(frequencies)
+    splits, codes = _divide_groups(frequencies, symbols)
+    return ShannonFanoTree(tuple(symbols), splits, codes)
 
 
 def self_information(probability: float) -> float | None:
@@ -218,7 +224,7 @@ def self_information(probability: float) -> float | None:
 
 
 def build_shannon_fano_codebook(frequencies: Mapping[str, int]) -> dict[str, str]:
-    """Build the code by merging the two smallest totals until one node is left."""
+    """Build the code by splitting every ordered group at its closest totals."""
     return dict(shannon_fano_tree(frequencies).codes)
 
 

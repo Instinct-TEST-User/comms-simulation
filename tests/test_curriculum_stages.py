@@ -39,43 +39,65 @@ LECTURE_FREQUENCIES = dict(zip(
 
 
 class ShannonFanoTreeTests(unittest.TestCase):
-    """The written-solution method: sort, then merge the two smallest totals."""
+    """The split method: sort, then divide each group at its closest totals."""
 
     def test_lecture_table_codewords(self):
         tree = shannon_fano_tree(LECTURE_FREQUENCIES)
         self.assertEqual(tree.symbols, ("m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"))
         self.assertEqual(tree.level_count, 4)
         words = tree.codewords()
-        self.assertEqual(words, {"m1": "10", "m2": "00", "m3": "110", "m4": "111",
-                                 "m5": "0110", "m6": "0111", "m7": "0100", "m8": "0101"})
+        self.assertEqual(words, {"m1": "00", "m2": "01", "m3": "100", "m4": "101",
+                                 "m5": "1100", "m6": "1101", "m7": "1110", "m8": "1111"})
 
-    def test_lecture_merge_order(self):
+    def test_lecture_split_order(self):
         tree = shannon_fano_tree(LECTURE_FREQUENCIES)
         self.assertEqual(
-            [(step.first_symbols, step.second_symbols, step.first_weight,
-              step.second_weight, step.total) for step in tree.merges],
-            [(('m7',), ('m8',), 4, 4, 8),
-             (('m5',), ('m6',), 6, 6, 12),
-             (('m7', 'm8'), ('m5', 'm6'), 8, 12, 20),
-             (('m3',), ('m4',), 17, 16, 33),
-             (('m2',), ('m7', 'm8', 'm5', 'm6'), 20, 20, 40),
-             (('m1',), ('m3', 'm4'), 27, 33, 60),
-             (('m2', 'm7', 'm8', 'm5', 'm6'), ('m1', 'm3', 'm4'), 40, 60, 100)])
+            [(step.number, step.depth, step.symbols, step.upper_symbols, step.lower_symbols,
+              step.upper_weight, step.lower_weight) for step in tree.splits],
+            [(1, 1, ("m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"),
+              ("m1", "m2"), ("m3", "m4", "m5", "m6", "m7", "m8"), 47, 53),
+             (2, 2, ("m1", "m2"), ("m1",), ("m2",), 27, 20),
+             (3, 2, ("m3", "m4", "m5", "m6", "m7", "m8"),
+              ("m3", "m4"), ("m5", "m6", "m7", "m8"), 33, 20),
+             (4, 3, ("m3", "m4"), ("m3",), ("m4",), 17, 16),
+             (5, 3, ("m5", "m6", "m7", "m8"), ("m5", "m6"), ("m7", "m8"), 12, 8),
+             (6, 4, ("m5", "m6"), ("m5",), ("m6",), 6, 6),
+             (7, 4, ("m7", "m8"), ("m7",), ("m8",), 4, 4)])
+
+    def test_every_division_keeps_the_symbol_order_and_its_totals(self):
+        tree = shannon_fano_tree(LECTURE_FREQUENCIES)
+        for step in tree.splits:
+            with self.subTest(step=step.number):
+                self.assertEqual(step.upper_symbols + step.lower_symbols, step.symbols)
+                self.assertEqual(step.upper_symbols, tuple(step.symbols[:len(step.upper_symbols)]))
+                self.assertEqual(step.weight, sum(LECTURE_FREQUENCIES[s] for s in step.symbols))
+                self.assertEqual(step.upper_weight, sum(LECTURE_FREQUENCIES[s] for s in step.upper_symbols))
+                self.assertEqual(step.lower_weight, sum(LECTURE_FREQUENCIES[s] for s in step.lower_symbols))
+                self.assertGreaterEqual(min(step.upper_weight, step.lower_weight), 1)
+
+    def test_the_split_is_the_closest_one_available(self):
+        tree = shannon_fano_tree(LECTURE_FREQUENCIES)
+        for step in tree.splits:
+            with self.subTest(step=step.number):
+                total = step.weight
+                best = min(abs(total - 2 * sum(LECTURE_FREQUENCIES[s] for s in step.symbols[:cut]))
+                           for cut in range(1, len(step.symbols)))
+                self.assertEqual(abs(step.upper_weight - step.lower_weight), best)
 
     def test_lecture_group_boundaries_and_bits(self):
         tree = shannon_fano_tree(LECTURE_FREQUENCIES)
         boundaries = {level: [(group.start, group.end, group.bit) for group in tree.groups_at(level)]
                       for level in range(1, 5)}
-        self.assertEqual(boundaries[1], [(0, 1, "1"), (1, 2, "0"), (2, 4, "1"), (4, 8, "0")])
-        self.assertEqual(boundaries[2], [(0, 2, "0"), (2, 8, "1")])
-        self.assertEqual(boundaries[3], [(2, 3, "0"), (3, 6, "1"), (6, 8, "0")])
+        self.assertEqual(boundaries[1], [(0, 2, "0"), (2, 8, "1")])
+        self.assertEqual(boundaries[2], [(0, 1, "0"), (1, 2, "1"), (2, 4, "0"), (4, 8, "1")])
+        self.assertEqual(boundaries[3], [(2, 3, "0"), (3, 4, "1"), (4, 6, "0"), (6, 8, "1")])
         self.assertEqual(boundaries[4], [(4, 5, "0"), (5, 6, "1"), (6, 7, "0"), (7, 8, "1")])
 
     def test_steps_are_blank_once_a_symbol_is_resolved(self):
         tree = shannon_fano_tree(LECTURE_FREQUENCIES)
-        self.assertEqual(tree.steps(0), ("1", "0"))
-        self.assertEqual(tree.steps(3), ("1", "1", "1"))
-        self.assertEqual(tree.steps(7), ("0", "1", "0", "1"))
+        self.assertEqual(tree.steps(0), ("0", "0"))
+        self.assertEqual(tree.steps(3), ("1", "0", "1"))
+        self.assertEqual(tree.steps(7), ("1", "1", "1", "1"))
 
     def test_tree_always_reproduces_the_codebook(self):
         texts = ["aab", "hello world", "information theory", "aaaa", "z" * 30 + "abc",
@@ -87,10 +109,27 @@ class ShannonFanoTreeTests(unittest.TestCase):
                 from_steps = tree.codewords()
                 self.assertEqual(from_steps, build_shannon_fano_codebook(frequencies))
 
-    def test_single_symbol_has_no_merge(self):
+    def test_single_symbol_has_no_division(self):
         tree = shannon_fano_tree({"a": 5})
-        self.assertEqual((tree.symbols, tree.merges, tree.level_count), (("a",), (), 1))
+        self.assertEqual((tree.symbols, tree.splits, tree.level_count), (("a",), (), 1))
         self.assertEqual(tree.codewords(), {"a": "0"})
+
+    def test_the_split_code_is_not_the_huffman_code(self):
+        # Splitting at the closest totals and merging the two smallest totals are
+        # different rules. The lecture alphabet reaches the same total length by
+        # both, with different codewords; the demonstration text does not.
+        tree = shannon_fano_tree(LECTURE_FREQUENCIES)
+        huffman = build_huffman_codebook(LECTURE_FREQUENCIES)
+        self.assertNotEqual(tree.codewords(), huffman)
+        self.assertEqual(sum(LECTURE_FREQUENCIES[s] * len(tree.codewords()[s])
+                             for s in LECTURE_FREQUENCIES), 273)
+        self.assertEqual(sum(LECTURE_FREQUENCIES[s] * len(huffman[s])
+                             for s in LECTURE_FREQUENCIES), 273)
+        demo = {"A": 2, "B": 2, "C": 2, "D": 2, "E": 5}
+        split = shannon_fano_tree(demo).codewords()
+        merged = build_huffman_codebook(demo)
+        self.assertEqual(sum(demo[s] * len(split[s]) for s in demo), 30)
+        self.assertEqual(sum(demo[s] * len(merged[s]) for s in demo), 29)
 
     def test_self_information_matches_the_slide(self):
         self.assertAlmostEqual(self_information(0.27), 1.8889, places=3)
