@@ -505,21 +505,28 @@ def data_table(headers, rows, *, table_class: str = "freq", align=None) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Shannon-Fano merges and the decoder's code table
+# Shannon-Fano divisions and the decoder's code table
 # --------------------------------------------------------------------------- #
-def merge_steps_table(merges) -> str:
-    """Every merge of the Shannon-Fano construction, in the order it happened."""
-    head = ('<table class="freq"><thead><tr><th class="num">Step</th><th>Joins</th>'
-            '<th class="num">Weights</th><th class="num">New total</th></tr></thead><tbody>')
+def _split_group_cell(symbols, weight: int, total: int) -> str:
+    """One side of a division: its symbols, then its count and its probability."""
+    glyphs = " ".join(symbol_glyph(symbol) for symbol in symbols)
+    probability = weight / total if total else 0.0
+    return (f'<td class="sym joins">{glyphs} '
+            f'<span class="num">({weight} · {probability:.4f})</span></td>')
+
+
+def split_steps_table(splits, total: int) -> str:
+    """Every division of the Shannon-Fano construction, in the order it happens."""
+    head = ('<table class="freq"><thead><tr><th class="num">Step</th><th>Group divided</th>'
+            '<th>Upper group, bit 0</th><th>Lower group, bit 1</th></tr></thead><tbody>')
     rows = []
-    for step in merges:
-        first = " ".join(symbol_glyph(symbol) for symbol in step.first_symbols)
-        second = " ".join(symbol_glyph(symbol) for symbol in step.second_symbols)
+    for step in splits:
         rows.append(
             f'<tr><td class="num">{step.number}</td>'
-            f'<td class="sym joins">{first} + {second}</td>'
-            f'<td class="num">{step.first_weight} + {step.second_weight}</td>'
-            f'<td class="num">{step.total}</td></tr>')
+            + _split_group_cell(step.symbols, step.weight, total)
+            + _split_group_cell(step.upper_symbols, step.upper_weight, total)
+            + _split_group_cell(step.lower_symbols, step.lower_weight, total)
+            + "</tr>")
     return head + "".join(rows) + "</tbody></table>"
 
 
