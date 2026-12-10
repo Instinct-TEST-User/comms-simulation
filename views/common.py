@@ -10,6 +10,7 @@ import streamlit as st
 
 from infotheory.hamming import (
     block_layout,
+    block_width,
     decode_block,
     decode_block_extended,
     encode_bits,
@@ -65,33 +66,52 @@ def bit_summary(bits: str, *, marked=(), limit: int = 240, note: str | None = No
 # --------------------------------------------------------------------------- #
 # Hamming encoding, before the channel
 # --------------------------------------------------------------------------- #
-def hamming_encode_section(bits: str, *, key_prefix: str, label: str = "source bits") -> None:
+def hamming_encode_section(bits: str, *, key_prefix: str, label: str = "source bits",
+                           mode: str = "7,4") -> None:
     """Group the stream into 4-bit blocks and show the parity the encoder adds."""
-    encoding = encode_bits(bits)
+    width = block_width(mode)
+    encoding = encode_bits(bits, mode)
     blocks = (len(bits) + 3) // 4
-    st.markdown(f"**Hamming (7,4) encoding of the {label}**")
+    rate = "4/7 = 0.5714" if width == 7 else "1/2 = 0.5000"
+    st.markdown(f"**Hamming ({mode}) encoding of the {label}**")
     st.caption(
-        f"{len(bits):,} bits become {blocks:,} blocks of 4, each sent as 7 bits: "
-        f"{len(encoding.encoded_bits):,} bits on the channel, a rate of 4/7 = 0.5714. "
-        "Each circle of three overlapping circles must end with even parity, so three "
-        "parity bits are added to every block.")
+        f"{len(bits):,} bits become {blocks:,} blocks of 4, each sent as {width} bits: "
+        f"{len(encoding.encoded_bits):,} bits on the channel, a rate of {rate}. "
+        + ("Each of the three overlapping circles must end with even parity, so three parity "
+           "bits are added to every block."
+           if width == 7 else
+           "Each of the three overlapping circles must end with even parity, and one more bit "
+           "makes the whole word even, so four parity bits are added to every block."))
 
     shown = min(blocks, 8)
     rows = []
     for index in range(shown):
         data = bits[4 * index:4 * index + 4].ljust(4, "0")
-        codeword = encode_block(data)
-        layout = block_layout(codeword)
-        parity = layout.parity_bits
-        rows.append([
-            str(index + 1), (f'<span class="mono">{data}</span>', "code"),
-            (f'<span class="mono">{parity["red"]} {parity["green"]} {parity["blue"]}</span>',
-             "code"),
-            (f'<span class="mono">{codeword}</span>', "code"),
-            ("even", "ok"), ("even", "ok"), ("even", "ok"),
-        ])
-    st.html(H.data_table(
-        ["Block", "Data bits", "Added p1 p2 p4", "Code word", "Red", "Green", "Blue"], rows))
+        if width == 7:
+            codeword = encode_block(data)
+            layout = block_layout(codeword)
+            parity = layout.parity_bits
+            rows.append([
+                str(index + 1), (f'<span class="mono">{data}</span>', "code"),
+                (f'<span class="mono">{parity["red"]} {parity["green"]} {parity["blue"]}</span>',
+                 "code"),
+                (f'<span class="mono">{codeword}</span>', "code"),
+                ("even", "ok"), ("even", "ok"), ("even", "ok"),
+            ])
+        else:
+            codeword = encode_block_extended(data)
+            layout = block_layout(codeword[:7])
+            parity = layout.parity_bits
+            rows.append([
+                str(index + 1), (f'<span class="mono">{data}</span>', "code"),
+                (f'<span class="mono">{parity["red"]} {parity["green"]} {parity["blue"]} '
+                 f'{codeword[7]}</span>', "code"),
+                (f'<span class="mono">{codeword}</span>', "code"),
+                ("even", "ok"), ("even", "ok"), ("even", "ok"), ("even", "ok"),
+            ])
+    headers = ["Block", "Data bits", "Added p1 p2 p4" + ("" if width == 7 else " p8"),
+               "Code word", "Red", "Green", "Blue"] + ([] if width == 7 else ["Total"])
+    st.html(H.data_table(headers, rows))
     if blocks > shown:
         st.caption(f"Showing the first {shown} of {blocks:,} blocks.")
 
@@ -102,12 +122,15 @@ def hamming_encode_section(bits: str, *, key_prefix: str, label: str = "source b
                           label_visibility="collapsed")
     position = choices.index(chosen)
     data = bits[4 * position:4 * position + 4].ljust(4, "0")
+    codeword = encode_block(data) if width == 7 else encode_block_extended(data)
     st.html(H.hamming_venn_html(
-        block_layout(encode_block(data)),
-        title=f"Block {position + 1} · data {data} · code word {encode_block(data)}"))
+        block_layout(codeword[:7]),
+        title=f"Block {position + 1} · data {data} · code word {codeword}"))
     st.caption(
         "Each circle carries four bits and must be even. Four regions hold the data bits "
-        "(d1 to d4) and three hold the parity bits the encoder added (p1, p2, p4).")
+        "(d1 to d4) and three hold the parity bits the encoder added (p1, p2, p4)."
+        + ("" if width == 7 else f" The eighth bit, {codeword[7]}, sits outside the circles: it "
+           "covers the whole word."))
 
     st.markdown("**The encoded stream that enters the channel**")
     bit_summary(encoding.encoded_bits, limit=168,
@@ -163,17 +186,21 @@ def channel_section(result, *, key_prefix: str) -> None:
 # --------------------------------------------------------------------------- #
 # Hamming decoding
 # --------------------------------------------------------------------------- #
-def _block_rows(transmitted: str, received: str, *, wanted: int = 10):
-    """Pair each received block with what was sent and what the circles say."""
-    count = min(len(transmitted), len(received)) // 7
+def _block_rows(transmitted: str, received: str, *, wanted: int = 10, mode: str = "7,4"):
+    """Pair each received block with what was sent and what the receiver concluded."""
+    width = block_width(mode)
+    count = min(len(transmitted), len(received)) // width
     rows, shown = [], 0
     for index in range(count):
-        sent = transmitted[7 * index:7 * index + 7]
-        got = received[7 * index:7 * index + 7]
-        layout = block_layout(got)
-        if not layout.odd_circles:
+        sent = transmitted[width * index:width * index + width]
+        got = received[width * index:width * index + width]
+        layout = block_layout(got[:7])
+        extended = decode_block_extended(got) if width == 8 else None
+        flagged = extended.error_detected if extended is not None else bool(layout.odd_circles)
+        if not flagged:
             continue
-        rows.append([index, sent, got, layout, layout.flagged_region, decode_block(got)])
+        decoded = decode_block(got[:7]) if width == 7 else None
+        rows.append([index, sent, got, layout, layout.flagged_region, decoded, extended])
         shown += 1
         if shown >= wanted:
             break
@@ -182,9 +209,11 @@ def _block_rows(transmitted: str, received: str, *, wanted: int = 10):
 
 def hamming_decode_section(result, *, key_prefix: str) -> None:
     """Recompute the circle parities on the received stream and correct one bit."""
+    mode = result.hamming_mode
+    width = block_width(mode)
     source_bits = (result.source.encoded_bits if hasattr(result.source, "encoded_bits")
                    else result.source.payload_bits)
-    transmitted = encode_bits(source_bits).encoded_bits
+    transmitted = encode_bits(source_bits, mode).encoded_bits
     received = result.coded.channel.received_bits
     hamming = result.coded.reception.hamming
     corrected = hamming.data_bits if hamming is not None else ""
@@ -193,7 +222,11 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
     st.caption(
         "The receiver recomputes the parity of each circle. All three even means no error; "
         "otherwise the set of odd circles names the region, and the bit in that region is "
-        "flipped. A (7,4) code corrects one error per block.")
+        "flipped. "
+        + ("A (7,4) code corrects one error per block."
+           if width == 7 else
+           "An (8,4) code corrects one error per block and, because the total parity then "
+           "stays even, proves a two-error block instead of flipping a third bit."))
     metric_row((
         ("Data errors before", f"{correction.data_errors_before:,}"),
         ("Corrected data bits", f"{correction.corrected_data_bits:,}"),
@@ -201,14 +234,14 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
         ("New data errors", f"{correction.newly_introduced_data_errors:,}"),
     ))
 
-    rows = _block_rows(transmitted, received)
+    rows = _block_rows(transmitted, received, mode=mode)
     st.markdown("**Blocks whose circles disagree**")
     if not rows:
         st.caption("Every circle in every block came out even, so the receiver saw no error.")
     else:
         table = []
-        for index, sent, got, layout, flagged, decoded in rows:
-            table.append([
+        for index, sent, got, layout, flagged, decoded, extended in rows:
+            cells = [
                 str(index + 1),
                 (f'<span class="mono">{got}</span>', "code"),
                 ("ERROR" if layout.parities["red"] else "OK",
@@ -217,22 +250,39 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
                  "bad" if layout.parities["green"] else "ok"),
                 ("ERROR" if layout.parities["blue"] else "OK",
                  "bad" if layout.parities["blue"] else "ok"),
-                flagged.key.replace("-", " + ") if flagged else "none",
-                (f'<span class="mono">{decoded.corrected_codeword}</span>', "code"),
-                (f'<span class="mono">{decoded.data_bits}</span>', "code"),
-                ("yes", "ok") if decoded.corrected_codeword == sent else ("no", "bad"),
-            ])
-        st.html(H.data_table(
-            ["Block", "Received", "Red", "Green", "Blue", "Region flagged",
-             "Corrected word", "Data bits", "Matches sent"], table))
-        st.caption(f"Showing {len(rows)} of {len(received) // 7:,} blocks.")
+            ]
+            if width == 8:
+                cells.append(("odd" if extended.overall_parity else "even",
+                              "bad" if extended.overall_parity else "ok"))
+                cells.append((extended.verdict_text,
+                              "bad" if extended.verdict == "double" else "ok"))
+                cells.append((f'<span class="mono">{extended.corrected_codeword}</span>', "code"))
+                cells.append((f'<span class="mono">{extended.data_bits}</span>', "code"))
+                cells.append(("yes", "ok") if extended.corrected_codeword == sent else ("no", "bad"))
+            else:
+                cells.append(flagged.key.replace("-", " + ") if flagged else "none")
+                cells.append((f'<span class="mono">{decoded.corrected_codeword}</span>', "code"))
+                cells.append((f'<span class="mono">{decoded.data_bits}</span>', "code"))
+                cells.append(("yes", "ok") if decoded.corrected_codeword == sent else ("no", "bad"))
+            table.append(cells)
+        headers = (["Block", "Received", "Red", "Green", "Blue", "Total", "Verdict",
+                    "Word after decoding", "Data bits", "Matches sent"]
+                   if width == 8 else
+                   ["Block", "Received", "Red", "Green", "Blue", "Region flagged",
+                    "Corrected word", "Data bits", "Matches sent"])
+        st.html(H.data_table(headers, table))
+        st.caption(f"Showing {len(rows)} of {len(received) // width:,} blocks.")
 
         first = rows[0]
         st.markdown("**The first flagged block, in its circles**")
         st.html(H.hamming_venn_html(
-            first[3], title=f"Block {first[0] + 1} as received · {first[2]}"))
-        st.caption("The odd circles point at one region. That bit is flipped, and the four "
-                   "data bits are read back out.")
+            first[3], title=f"Block {first[0] + 1} as received · {first[2][:7]}"
+                            + ("" if width == 7 else f" · overall bit {first[2][7]}")))
+        st.caption("The odd circles point at one region. "
+                   + ("That bit is flipped, and the four data bits are read back out."
+                      if width == 7 else
+                      "With odd total parity that bit is flipped; with even total parity the "
+                      "block is reported instead of repaired."))
 
     st.markdown("**Corrected bit stream**")
     differences = tuple(index for index, (a, b) in enumerate(zip(source_bits, corrected)) if a != b)
@@ -245,7 +295,7 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
 # --------------------------------------------------------------------------- #
 # extended (8,4) code
 # --------------------------------------------------------------------------- #
-def extended_hamming_section(bits: str, *, key_prefix: str) -> None:
+def extended_hamming_section(bits: str, *, key_prefix: str, mode: str = "7,4") -> None:
     """The (8,4) code: one overall parity bit separates one error from two."""
     st.caption(
         "The (7,4) decoder above flips the bit its circles name, so it repairs one error per "
@@ -253,7 +303,8 @@ def extended_hamming_section(bits: str, *, key_prefix: str) -> None:
         "circles pointing at a third bit, the decoder flips that bit, and it reports success "
         "while the data is wrong. One overall parity bit over the whole word separates the two "
         "cases. The lectures cover only (7,4); this section follows the standard definition of "
-        "the extended code, and the chain above still transmits (7,4).")
+        f"the extended code. The chain above is set to ({mode}) right now, so the numbers it "
+        "reports are the ones this section describes.")
     blocks = (len(bits) + 3) // 4
     if blocks == 0:
         st.caption("There are no data bits to encode.")
@@ -383,7 +434,11 @@ def deferred_section(result, *, key_prefix: str) -> None:
 
     correction = result.correction
     st.markdown(f"**Hamming correction · {correction.status}**")
-    st.caption(f"Parity bit errors: {correction.parity_bit_errors:,}.")
+    detail = f"Parity bit errors: {correction.parity_bit_errors:,}."
+    if correction.detected_uncorrectable_blocks:
+        detail += (f" {correction.detected_uncorrectable_blocks:,} blocks were proved to hold "
+                   "two errors and were left uncorrected.")
+    st.caption(detail)
 
     with st.expander("AWGN · waveform and bit errors"):
         wave = result.coded.channel

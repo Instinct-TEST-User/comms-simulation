@@ -45,6 +45,7 @@ class BlockDiagnostic:
     syndrome: int
     corrected_codeword: str
     data_bits: str
+    detected_uncorrectable: bool = False
 
     @property
     def error_indicated(self) -> bool:
@@ -64,6 +65,7 @@ class HammingDecoding:
     data_bits: str
     blocks: tuple[BlockDiagnostic, ...]
     indicated_block_count: int
+    detected_uncorrectable_blocks: int = 0
 
 
 CIRCLES: tuple[str, ...] = ("red", "green", "blue")
@@ -223,16 +225,33 @@ def decode_block(received_block: str) -> BlockDiagnostic:
     return _decode_block(received_block)
 
 
-def encode_bits(data_bits: str) -> HammingEncoding:
+MODE_7_4 = "7,4"
+MODE_8_4 = "8,4"
+MODES: tuple[str, str] = (MODE_7_4, MODE_8_4)
+DEFAULT_MODE = MODE_7_4
+
+
+def block_width(mode: str = DEFAULT_MODE) -> int:
+    """Transmitted bits per four data bits for one coding mode."""
+    if mode == MODE_7_4:
+        return 7
+    if mode == MODE_8_4:
+        return 8
+    raise HammingInputError("Coding mode must be '7,4' or '8,4'.")
+
+
+def encode_bits(data_bits: str, mode: str = DEFAULT_MODE) -> HammingEncoding:
     """Encode a stream, adding zero to three right-padding bits as needed."""
     _validate_bits(data_bits)
+    encode = _encode_block if block_width(mode) == 7 else encode_block_extended
     encoded = StringIO()
     for start in range(0, len(data_bits), 4):
-        encoded.write(_encode_block(data_bits[start:start + 4].ljust(4, "0")))
+        encoded.write(encode(data_bits[start:start + 4].ljust(4, "0")))
     return HammingEncoding(encoded.getvalue(), len(data_bits))
 
 
-def decode_bits_without_correction(received_bits: str, original_bit_length: int) -> str:
+def decode_bits_without_correction(received_bits: str, original_bit_length: int,
+                                   mode: str = DEFAULT_MODE) -> str:
     """Read the data positions of each received codeword without any correction.
 
     This is the assignment's direct-decoding path: the receiver reads the same
@@ -243,19 +262,22 @@ def decode_bits_without_correction(received_bits: str, original_bit_length: int)
     _validate_bits(received_bits)
     if type(original_bit_length) is not int or original_bit_length < 0:
         raise HammingInputError("Original bit length must be a nonnegative integer.")
-    if len(received_bits) % 7:
-        raise HammingInputError("Received bits must contain whole 7-bit blocks.")
-    if len(received_bits) // 7 != (original_bit_length + 3) // 4:
+    width = block_width(mode)
+    if len(received_bits) % width:
+        raise HammingInputError(f"Received bits must contain whole {width}-bit blocks.")
+    if len(received_bits) // width != (original_bit_length + 3) // 4:
         raise HammingInputError("Received block count does not match the original bit length.")
 
     # Offsets 2, 4, 5, 6 of every block are d1..d4; interleave them block by block.
     data = "".join(map("".join, zip(
-        received_bits[2::7], received_bits[4::7], received_bits[5::7], received_bits[6::7])))
+        received_bits[2::width], received_bits[4::width], received_bits[5::width],
+        received_bits[6::width])))
     return data[:original_bit_length]
 
 def decode_bits(
     received_bits: str,
     original_bit_length: int,
+    mode: str = DEFAULT_MODE,
     *,
     max_diagnostic_blocks: int | None = None,
 ) -> HammingDecoding:
@@ -272,24 +294,29 @@ def decode_bits(
         type(max_diagnostic_blocks) is not int or max_diagnostic_blocks < 0
     ):
         raise ValueError("Diagnostic block limit must be a nonnegative integer.")
-    if len(received_bits) % 7:
-        raise HammingInputError("Received bits must contain whole 7-bit blocks.")
+    width = block_width(mode)
+    if len(received_bits) % width:
+        raise HammingInputError(f"Received bits must contain whole {width}-bit blocks.")
     expected_blocks = (original_bit_length + 3) // 4
-    if len(received_bits) // 7 != expected_blocks:
+    if len(received_bits) // width != expected_blocks:
         raise HammingInputError("Received block count does not match the original bit length.")
 
+    decode = _decode_block if width == 7 else _decode_block_extended_as_block
     decoded = StringIO()
     diagnostics = []
     indicated_blocks = 0
+    uncorrectable_blocks = 0
     for block_index in range(expected_blocks):
-        start = 7 * block_index
-        block = _decode_block(received_bits[start:start + 7])
+        start = width * block_index
+        block = decode(received_bits[start:start + width])
         remaining_bits = original_bit_length - 4 * block_index
         decoded.write(block.data_bits[:remaining_bits])
         indicated_blocks += block.error_indicated
+        uncorrectable_blocks += block.detected_uncorrectable
         if max_diagnostic_blocks is None or block_index < max_diagnostic_blocks:
             diagnostics.append(block)
-    return HammingDecoding(decoded.getvalue(), tuple(diagnostics), indicated_blocks)
+    return HammingDecoding(decoded.getvalue(), tuple(diagnostics), indicated_blocks,
+                           uncorrectable_blocks)
 
 
 # --------------------------------------------------------------------------- #
@@ -351,6 +378,18 @@ class ExtendedBlockDiagnostic:
     def verdict_text(self) -> str:
         """The conclusion, in the words the dashboard prints."""
         return VERDICTS[self.verdict]
+
+
+def _decode_block_extended_as_block(received_block: str) -> BlockDiagnostic:
+    """Decode one eight-bit block into the same record the seven-bit path uses."""
+    diagnostic = decode_block_extended(received_block)
+    return BlockDiagnostic(
+        received_block=received_block,
+        syndrome=diagnostic.syndrome,
+        corrected_codeword=diagnostic.corrected_codeword,
+        data_bits=diagnostic.data_bits,
+        detected_uncorrectable=diagnostic.verdict == "double",
+    )
 
 
 def encode_block_extended(data_bits: str) -> str:

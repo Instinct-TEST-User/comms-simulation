@@ -134,7 +134,8 @@ def render(original: str, result, *, algorithm_key: str) -> None:
     with st.container(key="text_hamming_encode"):
         st.subheader("Hamming encoding, before the channel")
         common.hamming_encode_section(selected.encoded_bits, key_prefix="text",
-                                      label=f"{selected_name} stream")
+                                      label=f"{selected_name} stream",
+                                      mode=result.hamming_mode)
 
     # 7. channel
     with st.container(key="text_channel"):
@@ -149,7 +150,8 @@ def render(original: str, result, *, algorithm_key: str) -> None:
     # 9. extended (8,4) code
     with st.container(key="text_hamming_84"):
         st.subheader("Hamming (8,4): the extra bit that detects two errors")
-        common.extended_hamming_section(selected.encoded_bits, key_prefix="text")
+        common.extended_hamming_section(selected.encoded_bits, key_prefix="text",
+                                        mode=result.hamming_mode)
 
     # 10. source decoding
     with st.container(key="text_source_decode"):

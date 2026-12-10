@@ -13,7 +13,8 @@ from .frame import (
     parse_frame_lenient, serialize_frame,
 )
 from .hamming import (
-    HammingDecoding, HammingInputError, decode_bits, decode_bits_without_correction, encode_bits,
+    DEFAULT_MODE, HammingDecoding, HammingInputError, block_width, decode_bits,
+    decode_bits_without_correction, encode_bits,
 )
 from .image_codec import (
     EncodedImage, ImageDecodeError, _decode_image_frame, decode_image_frame_lenient, encode_image,
@@ -61,6 +62,7 @@ class CorrectionStatistics:
     remaining_data_errors: int
     newly_introduced_data_errors: int
     parity_bit_errors: int
+    detected_uncorrectable_blocks: int = 0
     remaining_data_error_positions: tuple[int, ...] = ()
     newly_introduced_data_error_positions: tuple[int, ...] = ()
     parity_error_positions: tuple[int, ...] = ()
@@ -127,6 +129,12 @@ class PipelineResult:
     correction: CorrectionStatistics
     image_quality: ImageQualityMeasurements | None = None
     utf8_byte_count: int | None = None
+    hamming_mode: str = DEFAULT_MODE
+
+    @property
+    def hamming_rate(self) -> str:
+        """The code rate as the dashboard prints it."""
+        return "4/7" if self.hamming_mode == "7,4" else "1/2"
 
 
 def _assisted_frame(data: bytes, reference: SourceFrame | None) -> tuple[SourceFrame, str] | None:
@@ -214,7 +222,7 @@ def _decode_frame(
 
 
 def receive_bits(
-    bits: str, *, coded: bool = False,
+    bits: str, *, coded: bool = False, hamming_mode: str = DEFAULT_MODE,
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
     max_image_pixels: int = DEFAULT_MAX_IMAGE_PIXELS,
     hamming_diagnostic_limit: int = DEFAULT_HAMMING_DIAGNOSTIC_LIMIT,
@@ -229,14 +237,16 @@ def receive_bits(
         raise ValueError("Hamming diagnostic limit must be a nonnegative integer.")
 
     hamming = None
+    width = block_width(hamming_mode)
     if coded:
-        if not isinstance(bits, str) or len(bits) % 14:
-            return ReceptionResult(error="Coded burst must contain 14 bits per frame byte.")
-        frame_byte_count = len(bits) // 14
+        if not isinstance(bits, str) or len(bits) % (2 * width):
+            return ReceptionResult(
+                error=f"Coded burst must contain {2 * width} bits per frame byte.")
+        frame_byte_count = len(bits) // (2 * width)
         if frame_byte_count > max_frame_bytes:
             return ReceptionResult(error=f"Coded burst exceeds the frame limit of {max_frame_bytes} bytes.")
         try:
-            hamming = decode_bits(bits, 8 * frame_byte_count,
+            hamming = decode_bits(bits, 8 * frame_byte_count, hamming_mode,
                                   max_diagnostic_blocks=hamming_diagnostic_limit)
         except HammingInputError as error:
             return ReceptionResult(error=str(error))
@@ -258,22 +268,24 @@ def _bit_array(bits: str) -> np.ndarray:
 
 def _measure_correction(
     original: str, transmitted: str, channel: AWGNResult, recovered: str, diagnostic_limit: int,
+    hamming_mode: str = DEFAULT_MODE, detected_uncorrectable_blocks: int = 0,
 ) -> CorrectionStatistics:
     received = channel.received_bits
+    width = block_width(hamming_mode)
     n = len(original)
-    if (len(received) % 7 or len(transmitted) != len(received) or len(recovered) != n
-            or len(received) // 7 != (n + 3) // 4):
+    if (len(received) % width or len(transmitted) != len(received) or len(recovered) != n
+            or len(received) // width != (n + 3) // 4):
         raise ValueError("Original, transmitted, received and recovered bit lengths are inconsistent.")
-    blocks = len(received) // 7
-    sent_cw = _bit_array(transmitted).reshape(blocks, 7)
-    got_cw = _bit_array(received).reshape(blocks, 7)
+    blocks = len(received) // width
+    sent_cw = _bit_array(transmitted).reshape(blocks, width)
+    got_cw = _bit_array(received).reshape(blocks, width)
     orig = _bit_array(original)
     rec = _bit_array(recovered)
 
     # Data offsets d1..d4 are 2, 4, 5, 6; the final codeword's padding is cut by [:n].
     rx_data = got_cw[:, [2, 4, 5, 6]].reshape(-1)[:n]
-    parity_cols = [0, 1, 3]
-    parity_wrong = np.zeros((blocks, 7), dtype=bool)
+    parity_cols = [0, 1, 3] if width == 7 else [0, 1, 3, 7]
+    parity_wrong = np.zeros((blocks, width), dtype=bool)
     parity_wrong[:, parity_cols] = got_cw[:, parity_cols] != sent_cw[:, parity_cols]
 
     wrong_before = rx_data != orig
@@ -300,7 +312,7 @@ def _measure_correction(
 
     return CorrectionStatistics(
         status, before, before / n if n else 0.0, corrected, remaining,
-        int(introduced.sum()), int(parity_wrong.sum()),
+        int(introduced.sum()), int(parity_wrong.sum()), detected_uncorrectable_blocks,
         first(wrong_after), first(introduced), first(parity_wrong.reshape(-1)),
     )
 
@@ -346,6 +358,7 @@ def _transmit(
     eb_n0_db: float, seed: int | None, zero_noise: bool,
     diagnostic_limit: int, hamming_diagnostic_limit: int,
     max_frame_bytes: int, max_image_pixels: int, use_frame: bool = True,
+    hamming_mode: str = DEFAULT_MODE,
 ) -> PipelineResult:
     if type(diagnostic_limit) is not int or diagnostic_limit < 0:
         raise ValueError("Channel diagnostic limit must be a nonnegative integer.")
@@ -370,7 +383,7 @@ def _transmit(
 
     # One transmission: one Hamming encoding, one AWGN pass, and the same
     # received bits feed both receivers.
-    coded_bits = encode_bits(frame_bits).encoded_bits
+    coded_bits = encode_bits(frame_bits, hamming_mode).encoded_bits
     channel = simulate_awgn(
         coded_bits, eb_n0_db, rate=frame_bit_count / len(coded_bits), seed=seed,
         branch_id=0, zero_noise=zero_noise, diagnostic_limit=diagnostic_limit,
@@ -379,12 +392,13 @@ def _transmit(
 
     # Branch (a): Hamming decoding with syndrome correction.
     if use_frame:
-        coded_reception = receive_bits(received_bits, coded=True, reference=reference,
+        coded_reception = receive_bits(received_bits, coded=True, hamming_mode=hamming_mode,
+                                       reference=reference,
                                        hamming_diagnostic_limit=hamming_diagnostic_limit,
                                        **receiver_limits)
         hamming = coded_reception.hamming
     else:
-        hamming = decode_bits(received_bits, frame_bit_count,
+        hamming = decode_bits(received_bits, frame_bit_count, hamming_mode,
                               max_diagnostic_blocks=hamming_diagnostic_limit)
         coded_reception = replace(
             _decode_source_bits(hamming.data_bits, source, max_image_pixels=max_image_pixels),
@@ -395,13 +409,14 @@ def _transmit(
             "Hamming decoding was not performed: " + (coded_reception.error or "unknown error"))
     correction = _measure_correction(
         frame_bits, coded_bits, channel, hamming.data_bits, diagnostic_limit,
+        hamming_mode, hamming.detected_uncorrectable_blocks,
     )
     coded = BranchResult(channel, coded_reception, correction.remaining_data_errors,
                          correction.remaining_data_errors / frame_bit_count,
                          correction.remaining_data_error_positions)
 
     # Branch (b): the same received bits, data positions read as they arrived.
-    direct_bits = decode_bits_without_correction(received_bits, frame_bit_count)
+    direct_bits = decode_bits_without_correction(received_bits, frame_bit_count, hamming_mode)
     direct_wrong = _bit_array(frame_bits) != _bit_array(direct_bits)
     direct_error_count = int(direct_wrong.sum())
     direct_positions = tuple(int(i) for i in np.flatnonzero(direct_wrong)[:diagnostic_limit])
@@ -421,7 +436,8 @@ def _transmit(
             _quality(clean.output, coded.reception.output), _quality(original, coded.reception.output),
         )
     return PipelineResult(source, frame_bytes, frame_bit_count, eb_n0_db, channel.seed,
-                          clean, direct, coded, correction, image_quality=quality)
+                          clean, direct, coded, correction, image_quality=quality,
+                          hamming_mode=hamming_mode)
 
 _CODEC_BY_ALGORITHM = {
     "shannon-fano": CodecID.SHANNON_FANO,
@@ -437,6 +453,7 @@ def transmit_text(
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
     max_text_bytes: int = DEFAULT_MAX_TEXT_BYTES,
     use_frame: bool = True,
+    hamming_mode: str = DEFAULT_MODE,
 ) -> PipelineResult:
     """Source-code Unicode text and run the three reception paths.
 
@@ -460,7 +477,7 @@ def transmit_text(
     result = _transmit(source, data, eb_n0_db=eb_n0_db, seed=seed, zero_noise=zero_noise,
                        diagnostic_limit=diagnostic_limit, hamming_diagnostic_limit=hamming_diagnostic_limit,
                        max_frame_bytes=max_frame_bytes, max_image_pixels=DEFAULT_MAX_IMAGE_PIXELS,
-                       use_frame=use_frame)
+                       use_frame=use_frame, hamming_mode=hamming_mode)
     return replace(result, utf8_byte_count=utf8_bytes)
 
 
@@ -472,6 +489,7 @@ def transmit_image(
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
     max_image_pixels: int = DEFAULT_MAX_IMAGE_PIXELS,
     use_frame: bool = True,
+    hamming_mode: str = DEFAULT_MODE,
 ) -> PipelineResult:
     """Source-code an RGB array and measure source and reception distortion.
 
@@ -481,4 +499,4 @@ def transmit_image(
     return _transmit(source, source.frame_bytes, eb_n0_db=eb_n0_db, seed=seed, zero_noise=zero_noise,
                      diagnostic_limit=diagnostic_limit, hamming_diagnostic_limit=hamming_diagnostic_limit,
                      max_frame_bytes=max_frame_bytes, max_image_pixels=max_image_pixels,
-                     use_frame=use_frame)
+                     use_frame=use_frame, hamming_mode=hamming_mode)

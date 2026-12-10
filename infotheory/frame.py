@@ -28,8 +28,10 @@ _BYTE_BITS = tuple(f"{value:08b}" for value in range(256))
 # DC is sum(samples) / 8, within [-1024, 1016] for 8-bit level-shifted samples.
 # AC bases have zero sum and unit norm. Centering the interval at zero gives
 # a sample norm of at most 8 * 127.5 = 1020. Quantization cannot increase it.
-_MIN_COEFFICIENT = -1024
-_MAX_COEFFICIENT = 1020
+# The transmitted DC is a difference against the previous block's DC, so the
+# first coefficient of a block spans twice that range: 1016 - (-1024) = 2040.
+_MIN_COEFFICIENT = -2040
+_MAX_COEFFICIENT = 2040
 
 
 class CodecID(IntEnum):

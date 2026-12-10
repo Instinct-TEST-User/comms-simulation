@@ -7,6 +7,7 @@ import streamlit as st
 from PIL import Image, ImageOps
 
 from infotheory.frame import DEFAULT_MAX_FRAME_BYTES, DEFAULT_MAX_IMAGE_PIXELS
+from infotheory.hamming import MODES as HAMMING_MODES
 from infotheory.image_codec import EncodedImage
 from infotheory.pipeline import DEFAULT_MAX_TEXT_BYTES, transmit_image, transmit_text
 from infotheory.text_codec import decode_utf8
@@ -101,7 +102,10 @@ def _seed(value):
 
 
 def _channel_controls(prefix: str):
-    """The four channel settings, one set per tab."""
+    """The channel settings, one set per tab."""
+    scheme = st.selectbox("Hamming code", HAMMING_MODES, key=f"{prefix}_hamming",
+                          help="The code the payload actually carries: (7,4) corrects one error "
+                               "per block, (8,4) corrects one and detects two.")
     eb_n0 = st.number_input("Eb/N0 (dB)", value=8.0, step=0.5, key=f"{prefix}_ebn0",
                             help="Energy per logical frame bit divided by the noise spectral density.")
     zero_noise = st.checkbox("Zero-noise mode", key=f"{prefix}_zero")
@@ -110,12 +114,13 @@ def _channel_controls(prefix: str):
     limit = st.number_input("Diagnostic storage limit", 0, DIAGNOSTIC_MAX, 128, step=1,
                             key=f"{prefix}_limit",
                             help="Maximum positions, samples and Hamming records kept per list.")
-    return eb_n0, zero_noise, seed, limit
+    return scheme, eb_n0, zero_noise, seed, limit
 
 
-def _options(eb_n0, zero_noise, seed, limit):
+def _options(scheme, eb_n0, zero_noise, seed, limit):
     return dict(eb_n0_db=eb_n0, zero_noise=zero_noise, seed=_seed(seed),
-                diagnostic_limit=limit, hamming_diagnostic_limit=limit, use_frame=False)
+                diagnostic_limit=limit, hamming_diagnostic_limit=limit, use_frame=False,
+                hamming_mode=scheme)
 
 
 def _remember(mode: str, original, result, **extra):
@@ -140,7 +145,7 @@ def _text_form() -> None:
                                          key="text_file")
             algorithm = st.selectbox("Text algorithm", tuple(ALGORITHMS), key="text_algorithm")
         with channel:
-            eb_n0, zero_noise, seed, limit = _channel_controls("text")
+            scheme, eb_n0, zero_noise, seed, limit = _channel_controls("text")
         submitted = st.form_submit_button("Run transmission", type="primary")
     if not submitted:
         return
@@ -148,7 +153,7 @@ def _text_form() -> None:
     st.session_state.pop("simulation", None)
     try:
         with st.spinner("Encoding, transmitting and decoding…"):
-            options = _options(eb_n0, zero_noise, seed, limit)
+            options = _options(scheme, eb_n0, zero_noise, seed, limit)
             original = value if mode == "Typed text" else load_text(_upload_data(value))
             result = transmit_text(original, ALGORITHMS[algorithm], **options)
         _remember("text", original, result, algorithm_used=ALGORITHMS[algorithm])
@@ -171,7 +176,7 @@ def _image_form() -> None:
                                       max_upload_size=16, key="image_file")
             quality = st.slider("Image quality", 1, 100, 50, key="image_quality")
         with channel:
-            eb_n0, zero_noise, seed, limit = _channel_controls("image")
+            scheme, eb_n0, zero_noise, seed, limit = _channel_controls("image")
         submitted = st.form_submit_button("Run transmission", type="primary")
     if not submitted:
         return
@@ -179,7 +184,7 @@ def _image_form() -> None:
     st.session_state.pop("simulation", None)
     try:
         with st.spinner("Compressing, transmitting and decoding…"):
-            options = _options(eb_n0, zero_noise, seed, limit)
+            options = _options(scheme, eb_n0, zero_noise, seed, limit)
             data = _upload_data(upload)
             rgb, image_note = load_image_with_note(data)
             result = transmit_image(rgb, quality=quality, **options)

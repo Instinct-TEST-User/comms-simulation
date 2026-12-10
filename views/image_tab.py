@@ -119,10 +119,10 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
             ("Difference sent", f"{trace.dc_difference:+d}"),
         ))
         st.caption("Neighbouring blocks have similar average brightness, so the difference is "
-                   "small and needs fewer bits than the DC value itself. In this build the "
-                   "payload carries the DC value directly and the difference is computed here "
-                   "from the real coefficients; the decoder's matching step returns the same "
-                   "coefficient.")
+                   "small and needs fewer bits than the DC value itself. This is what the "
+                   "payload carries: the first coefficient of every block is the difference "
+                   "against the previous block of the same component, and the receiver adds it "
+                   "to its running DC to get the value back.")
 
     # 9. run-length coding
     with st.container(key="image_runs"):
@@ -183,7 +183,7 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
     with st.container(key="image_hamming_encode"):
         st.subheader("Hamming encoding, before the channel")
         common.hamming_encode_section(source.payload_bits, key_prefix="image",
-                                      label="JPEG payload")
+                                      label="JPEG payload", mode=result.hamming_mode)
 
     # 14. channel
     with st.container(key="image_channel"):

@@ -137,6 +137,22 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(result.coded.reception.output, message)
         self.assertFalse(self.dashboard.exception)
 
+    def test_coding_scheme_selects_what_the_channel_carries(self):
+        schemes = self._widget(self.dashboard.selectbox, "text_hamming")
+        self.assertEqual(list(schemes.options), ["7,4", "8,4"])
+        self._zero_noise()
+        self._submit()
+        seven = self.dashboard.session_state["simulation"][1]
+        self.assertEqual(seven.hamming_mode, "7,4")
+        self._widget(self.dashboard.selectbox, "text_hamming").set_value("8,4")
+        self._submit()
+        eight = self.dashboard.session_state["simulation"][1]
+        self.assertEqual(eight.hamming_mode, "8,4")
+        blocks = -(-eight.frame_bit_count // 4)     # four data bits per block, padded
+        self.assertEqual(eight.coded.channel.transmitted_bit_count, 8 * blocks)
+        self.assertNotEqual(seven.coded.channel.transmitted_bit_count,
+                            eight.coded.channel.transmitted_bit_count)
+
     def test_long_output_offers_the_whole_text_as_a_download(self):
         message = "".join(f"line {index} of a message long enough to be cut short\n"
                           for index in range(200))
