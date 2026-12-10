@@ -276,17 +276,18 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
         common.reconstruction_section(original_rgb, result, is_image=True)
         if result.image_quality is not None:
             quality_rows = result.image_quality
-            st.dataframe([
-                {"Comparison": name, "RGB MSE": common.number(pair[0] if pair else None),
-                 "PSNR (dB)": common.number(pair[1] if pair else None)}
-                for name, pair in (
-                    ("Original vs clean JPEG", quality_rows.original_vs_clean),
-                    ("Clean vs direct", quality_rows.clean_vs_direct),
-                    ("Original vs direct", quality_rows.original_vs_direct),
-                    ("Clean vs corrected", quality_rows.clean_vs_corrected),
-                    ("Original vs corrected", quality_rows.original_vs_corrected),
-                )
-            ], hide_index=True)
+            st.html(H.data_table(
+                ["Comparison", "RGB MSE", "PSNR (dB)"],
+                [[(name, ""),
+                  (common.number(pair[0] if pair else None), "num"),
+                  (common.number(pair[1] if pair else None), "num")]
+                 for name, pair in (
+                     ("Original vs clean JPEG", quality_rows.original_vs_clean),
+                     ("Clean vs direct", quality_rows.clean_vs_direct),
+                     ("Original vs direct", quality_rows.original_vs_direct),
+                     ("Clean vs corrected", quality_rows.clean_vs_corrected),
+                     ("Original vs corrected", quality_rows.original_vs_corrected),
+                 )]))
 
     # 17. deferred
     common.deferred_section(result, key_prefix="image")

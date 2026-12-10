@@ -349,15 +349,17 @@ def deferred_section(result, *, key_prefix: str) -> None:
     st.subheader("Deferred comparisons and diagnostics")
     st.caption("These are not part of the chain above. They compare the two receivers and "
                "keep the raw waveform and position lists for inspection.")
-    st.dataframe([
-        {"Path": name, "Rate": f"{branch.channel.rate:.4g}",
-         "Transmitted bits": branch.channel.transmitted_bit_count,
-         "Channel errors": branch.channel.error_count,
-         "Channel BER": number(branch.channel.ber),
-         "Data errors after reception": branch.frame_bit_errors,
-         "Data BER": number(branch.frame_ber)}
-        for name, branch in (("Direct / Uncoded", result.direct), ("Hamming Coded", result.coded))
-    ], hide_index=True)
+    st.html(H.data_table(
+        ["Path", "Rate", "Transmitted bits", "Channel errors", "Channel BER",
+         "Data errors after reception", "Data BER"],
+        [[(name, ""),
+          (f"{branch.channel.rate:.4g}", "num"),
+          (f"{branch.channel.transmitted_bit_count:,}", "num"),
+          (f"{branch.channel.error_count:,}", "num"),
+          (number(branch.channel.ber), "num"),
+          (f"{branch.frame_bit_errors:,}", "num"),
+          (number(branch.frame_ber), "num")]
+         for name, branch in (("Direct / Uncoded", result.direct), ("Hamming Coded", result.coded))]))
     st.caption("Both receivers read the same received bits, so the channel columns match; the "
                "last two columns show what each one ends up with.")
 

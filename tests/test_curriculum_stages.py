@@ -11,6 +11,7 @@ from collections import Counter
 import numpy as np
 
 from infotheory import image_codec
+from views import html as H
 from infotheory.hamming import (
     CIRCLE_POSITIONS,
     REGION_BY_POSITION,
@@ -308,3 +309,55 @@ class ExtendedHammingTests(unittest.TestCase):
     def test_flip_bits_rejects_positions_outside_the_word(self):
         with self.assertRaises(ValueError):
             flip_bits("1010", (5,))
+
+
+class TableAlignmentTests(unittest.TestCase):
+    """Every header carries the class of the cells below it, so it sits over them."""
+
+    @staticmethod
+    def _header_classes(markup: str) -> list[str]:
+        import re
+
+        found = []
+        for match in re.finditer(r"<th(?=[\s>])([^>]*)>", markup):
+            attribute = re.search(r'class="([^"]*)"', match.group(1))
+            found.append(attribute.group(1) if attribute else "")
+        return found
+
+    def test_frequency_table_headers_match_their_columns(self):
+        rows = [(1, "a", 3, 0.6, 0.74, "0"), (2, "b", 2, 0.4, 1.32, "1")]
+        markup = H.frequency_table(rows)
+        self.assertEqual(self._header_classes(markup), ["num", "", "num", "num", "num", ""])
+
+    def test_shannon_fano_headers_put_numbers_over_numbers(self):
+        from infotheory.text_codec import shannon_fano_tree
+
+        counts = {"m1": 27, "m2": 20, "m3": 17, "m4": 16, "m5": 6, "m6": 6, "m7": 4, "m8": 4}
+        markup = H.shannon_fano_table(shannon_fano_tree(counts), counts, sum(counts.values()))
+        classes = self._header_classes(markup)
+        self.assertEqual(classes[:4], ["num", "num", "", "num"])
+        self.assertEqual(classes[4], "")            # the "Coding Steps" span
+        self.assertTrue(all(name == "" for name in classes[5:-1]))  # step numbers, centred
+        self.assertEqual(classes[-1], "")           # Codeword
+
+    def test_huffman_and_run_tables_align_their_numbers(self):
+        from infotheory.prefix import build_huffman_tree
+
+        counts = {"a": 3, "b": 2, "c": 1}
+        markup = H.huffman_code_table(build_huffman_tree(counts), counts, 6)
+        self.assertEqual(self._header_classes(markup), ["", "num", "", "num"])
+        runs = H.pairs_table([(1, -25), (2, -1)], ["001", "11"])
+        self.assertEqual(self._header_classes(runs), ["num", "num", "num", "", "num"])
+
+    def test_data_table_headers_take_the_class_of_their_cells(self):
+        markup = H.data_table(
+            ["Case", "Word", "Syndrome", "Verdict", "Data out"],
+            [["no error", ("1011010", "code"), ("0", "num"), ("no error", "ok"),
+              ("1010", "code")]])
+        self.assertEqual(self._header_classes(markup), ["", "", "num", "", ""])
+
+    def test_numeric_headers_are_right_aligned_in_the_stylesheet(self):
+        from pathlib import Path
+
+        sheet = Path("theme.py").read_text()
+        self.assertIn("table.sf th.num, table.freq th.num {text-align: right;}", sheet)

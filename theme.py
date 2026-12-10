@@ -125,6 +125,7 @@ table.sf th, table.freq th {
 }
 table.sf td, table.freq td {padding: .26rem .45rem; text-align: center; border-bottom: 1px solid #EDF1F1;}
 table.sf td.num, table.freq td.num {text-align: right; font-variant-numeric: tabular-nums;}
+table.sf th.num, table.freq th.num {text-align: right;}
 table.sf td.sym, table.freq td.sym {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem;
 }

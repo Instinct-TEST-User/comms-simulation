@@ -148,8 +148,10 @@ def shannon_fano_table(tree, counts: dict[str, int], total: int) -> str:
     levels = tree.level_count
     head = (
         '<table class="sf"><thead>'
-        '<tr><th rowspan="2">approx<br>length</th><th rowspan="2">I<sub>i</sub><br>(bits)</th>'
-        '<th rowspan="2">Symb.<br>m<sub>i</sub></th><th rowspan="2">Prob.<br>p<sub>i</sub></th>'
+        '<tr><th rowspan="2" class="num">approx<br>length</th>'
+        '<th rowspan="2" class="num">I<sub>i</sub><br>(bits)</th>'
+        '<th rowspan="2">Symb.<br>m<sub>i</sub></th>'
+        '<th rowspan="2" class="num">Prob.<br>p<sub>i</sub></th>'
         f'<th colspan="{max(levels, 1)}">Coding Steps</th>'
         '<th rowspan="2">Codeword</th></tr><tr>'
         + "".join(f"<th>{level}</th>" for level in range(1, max(levels, 1) + 1))
@@ -196,8 +198,9 @@ def shannon_fano_table(tree, counts: dict[str, int], total: int) -> str:
 
 def frequency_table(rows) -> str:
     """The frequency table: rank, symbol, count, probability, self-information, code."""
-    head = ('<table class="freq"><thead><tr><th>#</th><th>Symbol</th><th>Count</th>'
-            '<th>p<sub>i</sub></th><th>I<sub>i</sub> (bits)</th><th>Codeword</th></tr></thead><tbody>')
+    head = ('<table class="freq"><thead><tr><th class="num">#</th><th>Symbol</th>'
+            '<th class="num">Count</th><th class="num">p<sub>i</sub></th>'
+            '<th class="num">I<sub>i</sub> (bits)</th><th>Codeword</th></tr></thead><tbody>')
     body = "".join(
         f'<tr><td class="num">{rank}</td><td class="sym">{symbol_glyph(symbol)}</td>'
         f'<td class="num">{count}</td><td class="num">{probability:.4f}</td>'
@@ -208,8 +211,8 @@ def frequency_table(rows) -> str:
 
 def huffman_code_table(root, counts: dict[str, int], total: int) -> str:
     """Symbol, probability, code word and length, beside the tree."""
-    head = ('<table class="freq"><thead><tr><th>Symbol</th><th>p<sub>i</sub></th>'
-            '<th>Codeword</th><th>Length</th></tr></thead><tbody>')
+    head = ('<table class="freq"><thead><tr><th>Symbol</th><th class="num">p<sub>i</sub></th>'
+            '<th>Codeword</th><th class="num">Length</th></tr></thead><tbody>')
     leaves = sorted(root.leaves(), key=lambda pair: (-counts[pair[0]], pair[1]))
     body = "".join(
         f'<tr><td class="sym">{symbol_glyph(symbol)}</td>'
@@ -396,8 +399,9 @@ def zigzag_grid() -> str:
 
 def pairs_table(pairs, words, *, limit: int = 24) -> str:
     """Run-length symbols with the Huffman codeword chosen for each."""
-    head = ('<table class="freq"><thead><tr><th>#</th><th>Run</th><th>Coefficient</th>'
-            '<th>Codeword</th><th>Bits</th></tr></thead><tbody>')
+    head = ('<table class="freq"><thead><tr><th class="num">#</th><th class="num">Run</th>'
+            '<th class="num">Coefficient</th><th>Codeword</th>'
+            '<th class="num">Bits</th></tr></thead><tbody>')
     rows = []
     total = 0
     for index, ((count, value), word) in enumerate(zip(pairs, words)):
@@ -417,8 +421,26 @@ def pairs_table(pairs, words, *, limit: int = 24) -> str:
 
 
 def data_table(headers, rows, *, table_class: str = "freq", align=None) -> str:
-    """A plain table from (text, css class) cells, used for the Hamming stages."""
-    head = "".join(f"<th>{escape(str(header))}</th>" for header in headers)
+    """A plain table from (text, css class) cells, used for the Hamming stages.
+
+    Each header carries the class of the cells below it, so a header sits over
+    the values it names: numeric columns right-aligned with a right-aligned
+    header, everything else centred with a centred header.
+    """
+    column_classes = []
+    for index in range(len(headers)):
+        css = "num" if index and align != "left" else ""
+        for row in rows:
+            if index < len(row):
+                cell = row[index]
+                css = cell[1] if isinstance(cell, tuple) else (
+                    "num" if index and align != "left" else "")
+                break
+        column_classes.append(css)
+    head = "".join(
+        f'<th{" class=\"num\"" if column_classes[index] == "num" else ""}>'
+        f'{escape(str(header))}</th>'
+        for index, header in enumerate(headers))
     body = []
     for row in rows:
         cells = []
