@@ -1,6 +1,7 @@
 """Tests for the shared Huffman builder and prefix decoder."""
 
 import unittest
+from math import log2
 from unittest.mock import patch
 
 from infotheory.prefix import (
@@ -23,25 +24,25 @@ class HuffmanTests(unittest.TestCase):
         average_length = weighted_length / total
         self.assertAlmostEqual(average_length, 1.7)
 
-    def test_equal_frequency_uses_smallest_subtree_symbol(self):
-        expected = {"a": "00", "b": "01", "c": "1"}
+    def test_equal_frequency_puts_the_new_merge_above_the_existing_value(self):
+        expected = {"a": "10", "b": "11", "c": "0"}
         self.assertEqual(build_huffman_codebook({"c": 2, "b": 1, "a": 1}), expected)
         self.assertEqual(build_huffman_codebook({"a": 1, "c": 2, "b": 1}), expected)
 
     def test_tuple_symbols_use_lexicographic_order(self):
         first, second, third = (1, -2), (1, 2), (2, -3)
         codebook = build_huffman_codebook({third: 2, second: 1, first: 1})
-        self.assertEqual(codebook, {first: "00", second: "01", third: "1"})
-        self.assertEqual(decode_prefix("10001", codebook), [third, first, second])
+        self.assertEqual(codebook, {first: "10", second: "11", third: "0"})
+        self.assertEqual(decode_prefix("10011", codebook), [first, third, second])
 
     def test_non_orderable_symbols_use_key_for_leaves_and_subtrees(self):
         first, second, third = object(), object(), object()
         frequencies = {third: 2, second: 1, first: 1}
         order = {first: 1, second: 2, third: 3}
-        expected = {first: "00", second: "01", third: "1"}
+        expected = {first: "10", second: "11", third: "0"}
         codebook = build_huffman_codebook(frequencies, symbol_order_key=order.__getitem__)
         self.assertEqual(codebook, expected)
-        self.assertEqual(decode_prefix("10001", codebook, 3), [third, first, second])
+        self.assertEqual(decode_prefix("10011", codebook, 3), [first, third, second])
         reordered = dict(reversed(frequencies.items()))
         self.assertEqual(build_huffman_codebook(reordered, symbol_order_key=order.__getitem__), expected)
 
@@ -50,6 +51,19 @@ class HuffmanTests(unittest.TestCase):
         frequencies = {first: 1, second: 1, third: 2}
         codebook = build_huffman_codebook(frequencies, symbol_order_key=lambda symbol: 0)
         self.assertEqual(codebook, {third: "0", first: "10", second: "11"})
+
+    def test_lecture_worked_example(self):
+        """Dr Panwar's lecture 6 example, merge above equals."""
+        frequencies = {"s0": 4, "s1": 2, "s2": 2, "s3": 1, "s4": 1}
+        codebook = build_huffman_codebook(frequencies)
+        self.assertEqual(codebook,
+                         {"s0": "00", "s1": "10", "s2": "11", "s3": "010", "s4": "011"})
+        total = sum(frequencies.values())
+        average = sum(len(codebook[s]) * c for s, c in frequencies.items()) / total
+        self.assertAlmostEqual(average, 2.2, places=9)
+        entropy = -sum((c / total) * log2(c / total) for c in frequencies.values())
+        self.assertAlmostEqual(entropy, 2.12193, places=5)
+        self.assertAlmostEqual(entropy / average * 100, 96.4513, places=4)
 
     def test_rejects_non_orderable_symbols_without_suitable_key(self):
         frequencies = {object(): 1, object(): 2}

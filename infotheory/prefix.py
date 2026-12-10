@@ -128,15 +128,19 @@ def build_huffman_tree[Symbol](
         raise TypeError("symbol_order_key must return mutually orderable values.") from error
 
     heapify(heap)
-    creation_order = len(heap)
+    leaf_count = len(heap)
+    creation_order = leaf_count
     while len(heap) > 1:
         first_count, first_rank, _, first = heappop(heap)
         second_count, second_rank, _, second = heappop(heap)
         # The larger subtree takes the 0 edge; on a tie the first popped does.
         zero, one = (first, second) if first_count == second_count else (second, first)
+        # The newly merged probability goes above any existing probability of
+        # the same value, as the lectures put it, so it is popped last among
+        # equals: its rank is above every leaf's and grows with each merge.
         heappush(heap, (
             first_count + second_count,
-            min(first_rank, second_rank),
+            leaf_count + creation_order,
             creation_order,
             HuffmanNode(first_count + second_count, creation_order, None, zero, one),
         ))
