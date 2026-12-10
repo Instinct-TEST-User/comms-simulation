@@ -391,3 +391,52 @@ class PipelineTests(unittest.TestCase):
         with patch.object(pipeline, "decode_bits", side_effect=ValueError("unexpected Hamming failure")):
             with self.assertRaisesRegex(ValueError, "unexpected Hamming failure"):
                 pipeline.receive_bits(coded, coded=True)
+
+
+class HammingModeTests(unittest.TestCase):
+    """The coding scheme is a real choice: it changes the bits on the channel."""
+
+    TEXT = "information theory shows how a message survives a noisy channel"
+
+    def test_eight_four_sends_two_bits_per_frame_bit_and_decodes_cleanly(self):
+        result = pipeline.transmit_text(self.TEXT, "shannon-fano", zero_noise=True,
+                                        hamming_mode="8,4")
+        self.assertEqual(result.hamming_mode, "8,4")
+        self.assertEqual(result.hamming_rate, "1/2")
+        blocks = -(-result.frame_bit_count // 4)     # four data bits per block, padded
+        self.assertEqual(result.coded.channel.transmitted_bit_count, 8 * blocks)
+        self.assertEqual(result.coded.reception.output, self.TEXT)
+        self.assertEqual(result.correction.status, "no channel errors")
+
+    def test_seven_four_keeps_its_rate(self):
+        result = pipeline.transmit_text(self.TEXT, "shannon-fano", zero_noise=True)
+        self.assertEqual(result.hamming_mode, "7,4")
+        self.assertEqual(result.hamming_rate, "4/7")
+        self.assertGreater(result.coded.channel.transmitted_bit_count, result.frame_bit_count)
+
+    def test_the_two_modes_transmit_different_streams_and_report_different_numbers(self):
+        common = dict(eb_n0_db=4.0, seed=11)
+        seven = pipeline.transmit_text(self.TEXT, "shannon-fano", **common)
+        eight = pipeline.transmit_text(self.TEXT, "shannon-fano", hamming_mode="8,4", **common)
+        self.assertNotEqual(seven.coded.channel.transmitted_bit_count,
+                            eight.coded.channel.transmitted_bit_count)
+        self.assertNotEqual(seven.coded.channel.error_count, eight.coded.channel.error_count)
+        self.assertNotEqual(seven.coded.channel.ber, eight.coded.channel.ber)
+
+    def test_only_the_extended_code_reports_blocks_it_refuses_to_correct(self):
+        found = 0
+        for seed in range(40):
+            eight = pipeline.transmit_text(self.TEXT, "shannon-fano", eb_n0_db=3.0, seed=seed,
+                                           hamming_mode="8,4")
+            seven = pipeline.transmit_text(self.TEXT, "shannon-fano", eb_n0_db=3.0, seed=seed)
+            self.assertEqual(seven.correction.detected_uncorrectable_blocks, 0)
+            found += eight.correction.detected_uncorrectable_blocks
+        self.assertGreater(found, 0)
+
+    def test_images_follow_the_selected_scheme(self):
+        rgb = np.full((16, 16, 3), 90, np.uint8)
+        result = pipeline.transmit_image(rgb, 80, zero_noise=True, hamming_mode="8,4")
+        self.assertEqual(result.hamming_mode, "8,4")
+        blocks = -(-result.frame_bit_count // 4)
+        self.assertEqual(result.coded.channel.transmitted_bit_count, 8 * blocks)
+        np.testing.assert_array_equal(result.coded.reception.output, rgb)

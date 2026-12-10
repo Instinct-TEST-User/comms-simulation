@@ -69,6 +69,101 @@ def symbol_probabilities(frequencies: Mapping[str, int]) -> dict[str, float]:
     return {symbol: count / total for symbol, count in frequencies.items()}
 
 
+@dataclass(frozen=True, slots=True)
+class SplitGroup:
+    """One subgroup at one level of the Shannon-Fano tree.
+
+    ``start`` and ``end`` index the frequency-ordered symbol list, so the
+    dashboard can draw the group as a box around those rows.
+    """
+
+    level: int
+    start: int
+    end: int
+    bit: str
+
+
+@dataclass(frozen=True, slots=True)
+class ShannonFanoTree:
+    """The ordered symbols and every split the code builder made."""
+
+    symbols: tuple[str, ...]
+    groups: tuple[SplitGroup, ...]
+
+    @property
+    def level_count(self) -> int:
+        """Number of coding-step columns the table needs."""
+        return max((group.level for group in self.groups), default=0)
+
+    def steps(self, index: int) -> tuple[str, ...]:
+        """Bits given to one symbol at each level, blank once it is resolved."""
+        steps = []
+        for level in range(1, self.level_count + 1):
+            bit = ""
+            for group in self.groups:
+                if group.level == level and group.start <= index < group.end:
+                    bit = group.bit
+                    if group.end - group.start == 1:
+                        steps.append(bit)
+                        return tuple(steps)
+                    break
+            if not bit:
+                break
+            steps.append(bit)
+        return tuple(steps)
+
+    def word(self, index: int) -> str:
+        """Codeword of one symbol, with the single-symbol case written as 0."""
+        return "".join(self.steps(index)) or "0"
+
+    def codewords(self) -> dict[str, str]:
+        """Every symbol's codeword, read off the coding steps."""
+        return {symbol: self.word(index) for index, symbol in enumerate(self.symbols)}
+
+    def groups_at(self, level: int) -> tuple[SplitGroup, ...]:
+        """Every subgroup at one level, in symbol order."""
+        return tuple(group for group in self.groups if group.level == level)
+
+
+def _best_split(cumulative: list[int], start: int, end: int) -> int:
+    """Return the split index whose subgroup totals are closest together."""
+    # Cumulative counts increase, so only the split found by bisect_left and
+    # its predecessor can be closest to the midpoint. Candidates are in
+    # boundary order, so min keeps the earlier split on a tie.
+    twice_midpoint = cumulative[start] + cumulative[end]
+    crossing = bisect_left(cumulative, (twice_midpoint + 1) // 2, start + 1, end)
+    candidates = range(max(start + 1, crossing - 1), min(end - 1, crossing) + 1)
+    return min(candidates, key=lambda index: abs(2 * cumulative[index] - twice_midpoint))
+
+
+def shannon_fano_tree(frequencies: Mapping[str, int]) -> ShannonFanoTree:
+    """Return the ordered symbols and every split of the Shannon-Fano code."""
+    if any(type(count) is not int or count <= 0 for count in frequencies.values()):
+        raise ValueError("Frequencies must be positive integers.")
+    symbols = sorted(frequencies, key=lambda symbol: (-frequencies[symbol], symbol))
+    cumulative = list(accumulate((frequencies[symbol] for symbol in symbols), initial=0))
+    groups = []
+    pending = [(0, len(symbols), 0)]
+    while pending:
+        start, end, level = pending.pop()
+        if end - start <= 1:
+            continue
+        split = _best_split(cumulative, start, end)
+        groups.append(SplitGroup(level + 1, start, split, "0"))
+        groups.append(SplitGroup(level + 1, split, end, "1"))
+        pending.append((split, end, level + 1))
+        pending.append((start, split, level + 1))
+    groups.sort(key=lambda group: (group.level, group.start))
+    return ShannonFanoTree(tuple(symbols), tuple(groups))
+
+
+def self_information(probability: float) -> float | None:
+    """Return I = log2(1/p) in bits, or None for a probability of zero."""
+    if not 0 < probability <= 1:
+        return None
+    return log2(1 / probability)
+
+
 def build_shannon_fano_codebook(frequencies: Mapping[str, int]) -> dict[str, str]:
     """Split frequency-sorted symbols at the earliest best cumulative boundary."""
     if any(type(count) is not int or count <= 0 for count in frequencies.values()):
@@ -85,14 +180,7 @@ def build_shannon_fano_codebook(frequencies: Mapping[str, int]) -> dict[str, str
         if end - start == 1:
             codebook[symbols[start]] = word or "0"
             continue
-
-        # Cumulative counts increase, so only the split found by bisect_left
-        # and its predecessor can be closest to the midpoint. Candidates are
-        # in boundary order, so min keeps the earlier split on a tie.
-        twice_midpoint = cumulative[start] + cumulative[end]
-        crossing = bisect_left(cumulative, (twice_midpoint + 1) // 2, start + 1, end)
-        candidates = range(max(start + 1, crossing - 1), min(end - 1, crossing) + 1)
-        split = min(candidates, key=lambda index: abs(2 * cumulative[index] - twice_midpoint))
+        split = _best_split(cumulative, start, end)
         pending.append((split, end, word + "1"))
         pending.append((start, split, word + "0"))
     return codebook

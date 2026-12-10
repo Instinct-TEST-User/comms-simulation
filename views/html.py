@@ -1,0 +1,455 @@
+"""HTML building blocks for the dashboard: tables, drawings and zoomable images.
+
+Streamlit drops inline SVG, so every drawing here is built from positioned
+boxes: the three Hamming circles are border-radius discs, and the Huffman merge
+diagram is a set of one-pixel rules. Nothing in this module decides a number;
+it only lays out values the engine computed.
+"""
+
+from __future__ import annotations
+
+import base64
+from html import escape
+from io import BytesIO
+from math import log2
+
+import numpy as np
+import streamlit as st
+from PIL import Image
+
+WHITESPACE_GLYPHS = {" ": "␣", "\n": "↵", "\r": "␍", "\t": "⇥", "\u00a0": "␣"}
+
+
+# --------------------------------------------------------------------------- #
+# images
+# --------------------------------------------------------------------------- #
+def _png_bytes(image, *, max_side: int) -> bytes:
+    if isinstance(image, np.ndarray):
+        array = np.clip(np.asarray(image), 0, 255).astype(np.uint8)
+        picture = Image.fromarray(array)
+    elif isinstance(image, Image.Image):
+        picture = image
+    else:
+        picture = Image.open(BytesIO(image))
+        picture.load()
+    if max(picture.size) > max_side:
+        scale = max_side / max(picture.size)
+        size = (max(1, round(picture.width * scale)), max(1, round(picture.height * scale)))
+        picture = picture.resize(size, Image.LANCZOS)
+    buffer = BytesIO()
+    picture.convert("RGB").save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
+
+
+def zoomable(image, *, caption: str | None = None, max_side: int = 1400,
+             width: int = 460, overlay: tuple[float, float, float, float] | None = None,
+             alt: str = "") -> None:
+    """Show an image that opens full size when clicked.
+
+    ``overlay`` is a (left, top, width, height) box in percent of the image, used
+    to mark the selected 8x8 block on the picture.
+    """
+    encoded = base64.b64encode(_png_bytes(image, max_side=max_side)).decode("ascii")
+    mark = ""
+    if overlay is not None:
+        left, top, wide, high = overlay
+        mark = (f'<span class="blkmark" style="left:{left:.4f}%;top:{top:.4f}%;'
+                f'width:{wide:.4f}%;height:{high:.4f}%"></span>')
+    st.html(
+        f'<label class="zoomwrap" style="max-width:{width}px">'
+        f'<input type="checkbox" aria-label="Zoom image">'
+        f'<img src="data:image/png;base64,{encoded}" alt="{escape(alt)}">'
+        f'{mark}<span class="zoomhint">click to enlarge</span></label>'
+    )
+    if caption:
+        st.caption(caption)
+
+
+# --------------------------------------------------------------------------- #
+# small value tables
+# --------------------------------------------------------------------------- #
+def symbol_glyph(symbol: str) -> str:
+    """Render one character so spaces and line breaks stay visible."""
+    return "".join(WHITESPACE_GLYPHS.get(character, escape(character)) for character in symbol)
+
+
+def matrix_grid(values, *, caption: str | None = None, digits: int = 0,
+                highlight: tuple[int, int] | None = None, small: bool = False) -> str:
+    """An 8x8 number grid as an HTML table body fragment."""
+    array = np.asarray(values)
+    rows = []
+    for row_index, row in enumerate(array):
+        cells = []
+        for column_index, value in enumerate(row):
+            mark = " class=\"dc\"" if highlight == (row_index, column_index) else ""
+            text = f"{value:.{digits}f}"
+            if text.startswith("-") and float(text) == 0.0:
+                text = text[1:]
+            cells.append(f"<td{mark}>{text}</td>")
+        rows.append("<tr>" + "".join(cells) + "</tr>")
+    body = "".join(rows)
+    size = " small" if small else ""
+    return f'<table class="grid{size}"><tbody>{body}</tbody></table>'
+
+
+def grid_block(values, *, title: str | None = None, digits: int = 0,
+               highlight: tuple[int, int] | None = None, note: str | None = None,
+               small: bool = False) -> None:
+    """Show one 8x8 grid with a small heading above it."""
+    parts = []
+    if title:
+        parts.append(f'<p class="gridtitle">{escape(title)}</p>')
+    parts.append(matrix_grid(values, digits=digits, highlight=highlight, small=small))
+    if note:
+        parts.append(f'<p class="gridnote">{escape(note)}</p>')
+    st.html("".join(parts))
+
+
+def bit_groups(bits: str, *, marked=(), limit: int = 240, groups_of: int = 8) -> str:
+    """Bits in groups of eight, with marked positions highlighted."""
+    window = bits[:limit]
+    marks = set(marked)
+    chunks = []
+    for start in range(0, len(window), groups_of):
+        chunk = window[start:start + groups_of]
+        chunks.append("".join(
+            f'<span class="flipped">{bit}</span>' if start + offset in marks else bit
+            for offset, bit in enumerate(chunk)))
+    return f'<pre class="signal-text bits" dir="ltr">{" ".join(chunks)}</pre>'
+
+
+def text_panel(text: str, *, reference: str | None = None, limit: int = 4096) -> str:
+    """A preformatted text panel, optionally marking characters that changed."""
+    from difflib import SequenceMatcher
+
+    preview = text[:limit]
+    if reference is None:
+        body = escape(preview)
+    else:
+        matcher = SequenceMatcher(None, reference[:len(preview)], preview, autojunk=False)
+        pieces = []
+        for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
+            chunk = escape(preview[j1:j2])
+            if not chunk:
+                continue
+            if tag in ("replace", "insert"):
+                pieces.append(f'<span class="failed">{chunk}</span>')
+            else:
+                pieces.append(chunk)
+        body = "".join(pieces)
+    return f'<pre class="signal-text" dir="auto"><span>{body}</span></pre>'
+
+
+# --------------------------------------------------------------------------- #
+# Shannon-Fano table, in the layout of lecture 3 slide 20
+# --------------------------------------------------------------------------- #
+def shannon_fano_table(tree, counts: dict[str, int], total: int) -> str:
+    """The coding table: length, self-information, symbol, probability, steps, code."""
+    levels = tree.level_count
+    head = (
+        '<table class="sf"><thead>'
+        '<tr><th rowspan="2" class="num">approx<br>length</th>'
+        '<th rowspan="2" class="num">I<sub>i</sub><br>(bits)</th>'
+        '<th rowspan="2">Symb.<br>m<sub>i</sub></th>'
+        '<th rowspan="2" class="num">Prob.<br>p<sub>i</sub></th>'
+        f'<th colspan="{max(levels, 1)}">Coding Steps</th>'
+        '<th rowspan="2">Codeword</th></tr><tr>'
+        + "".join(f"<th>{level}</th>" for level in range(1, max(levels, 1) + 1))
+        + "</tr></thead><tbody>"
+    )
+
+    # A rule across the symbol columns marks the end of every group holding
+    # more than one symbol, which is where the reader's eye needs the break.
+    rule_rows = {group.end - 1 for group in tree.groups if group.end - group.start > 1}
+
+    rows = []
+    for index, symbol in enumerate(tree.symbols):
+        steps = tree.steps(index)
+        word = tree.word(index)
+        probability = counts[symbol] / total
+        cells = []
+        for level in range(1, levels + 1):
+            bit = steps[level - 1] if level <= len(steps) else ""
+            classes = ["step"]
+            for group in tree.groups_at(level):
+                if group.start <= index < group.end:
+                    if group.start == index:
+                        classes.append("grp-top")
+                    if group.end - 1 == index:
+                        classes.append("grp-bottom")
+                    if group.start == index:
+                        classes.append("grp-left")
+                    if group.end - 1 == index:
+                        classes.append("grp-right")
+                    break
+            cells.append(f'<td class="{" ".join(classes)}">{bit}</td>')
+        if levels == 0:
+            cells.append('<td class="step">0</td>')
+        rule = " rule" if index in rule_rows else ""
+        rows.append(
+            f'<tr><td class="num{rule}">{len(word)}</td>'
+            f'<td class="num{rule}">{log2(1 / probability):.2f}</td>'
+            f'<td class="sym{rule}">{symbol_glyph(symbol)}</td>'
+            f'<td class="num{rule}">{probability:.4f}</td>'
+            + "".join(cells)
+            + f'<td class="code">{word}</td></tr>')
+    return head + "".join(rows) + "</tbody></table>"
+
+
+def frequency_table(rows) -> str:
+    """The frequency table: rank, symbol, count, probability, self-information, code."""
+    head = ('<table class="freq"><thead><tr><th class="num">#</th><th>Symbol</th>'
+            '<th class="num">Count</th><th class="num">p<sub>i</sub></th>'
+            '<th class="num">I<sub>i</sub> (bits)</th><th>Codeword</th></tr></thead><tbody>')
+    body = "".join(
+        f'<tr><td class="num">{rank}</td><td class="sym">{symbol_glyph(symbol)}</td>'
+        f'<td class="num">{count}</td><td class="num">{probability:.4f}</td>'
+        f'<td class="num">{information:.2f}</td><td class="code">{word}</td></tr>'
+        for rank, symbol, count, probability, information, word in rows)
+    return head + body + "</tbody></table>"
+
+
+def huffman_code_table(root, counts: dict[str, int], total: int) -> str:
+    """Symbol, probability, code word and length, beside the tree."""
+    head = ('<table class="freq"><thead><tr><th>Symbol</th><th class="num">p<sub>i</sub></th>'
+            '<th>Codeword</th><th class="num">Length</th></tr></thead><tbody>')
+    leaves = sorted(root.leaves(), key=lambda pair: (-counts[pair[0]], pair[1]))
+    body = "".join(
+        f'<tr><td class="sym">{symbol_glyph(symbol)}</td>'
+        f'<td class="num">{counts[symbol] / total:.4f}</td>'
+        f'<td class="code">{word}</td><td class="num">{len(word)}</td></tr>'
+        for symbol, word in leaves)
+    return head + body + "</tbody></table>"
+
+
+# --------------------------------------------------------------------------- #
+# Huffman merge diagram, in the layout of lectures 6-7 slide 20
+# --------------------------------------------------------------------------- #
+ROW = 30
+GAP = 82
+LABEL_WIDTH = 168
+
+
+def _place(root, row: int = ROW):
+    """Give every node a drawing position: leaves on the left, root on the right."""
+    leaves = []
+    pending = [(root, 0)]
+    while pending:
+        node, depth = pending.pop()
+        if node.is_leaf:
+            leaves.append((node, depth))
+            continue
+        pending.append((node.one, depth + 1))
+        pending.append((node.zero, depth + 1))
+    leaves.sort(key=lambda pair: (-pair[0].weight, pair[0].order))
+
+    position = {}
+    for index, (node, _depth) in enumerate(leaves):
+        position[id(node)] = (0.0, float(index * row))
+    for node in sorted((item for item in _internal(root)), key=lambda item: item.order):
+        zero, one = node.children()
+        x = max(position[id(zero)][0], position[id(one)][0]) + GAP
+        y = (position[id(zero)][1] + position[id(one)][1]) / 2
+        position[id(node)] = (x, y)
+    return leaves, position
+
+
+def _internal(root):
+    pending, found = [root], []
+    while pending:
+        node = pending.pop()
+        if node.is_leaf:
+            continue
+        found.append(node)
+        pending.extend(child for child in node.children() if child is not None)
+    return found
+
+
+def huffman_tree_html(root, counts: dict[str, int], total: int, *, row: int = ROW) -> str:
+    """Draw the merge diagram: probabilities on the left, merges to the right.
+
+    The layout follows lecture 6-7 slide 20: leaves sit in one column in
+    descending probability order, each merge sits to the right of both of its
+    children, the merged total is written at the junction, and the upper branch
+    of every merge carries 0 and the lower branch 1.
+    """
+    if root.is_leaf:
+        probability = counts[root.symbol] / total
+        return (f'<div class="huff single"><span class="leaf"><span class="sym">'
+                f'{symbol_glyph(root.symbol)}</span> p = {probability:.4f}</span>'
+                f'<span class="bits">0</span></div>')
+
+    leaves, position = _place(root, row)
+    top = 16
+    width = position[id(root)][0] + 120
+    height = top + (len(leaves) - 1) * row + 34
+    parts = []
+
+    def px(value):
+        return value + LABEL_WIDTH
+
+    for node, _depth in leaves:
+        x, y = position[id(node)]
+        probability = counts[node.symbol] / total
+        parts.append(
+            f'<span class="leaf" style="left:{px(x) - LABEL_WIDTH + 14}px;top:{y + top - 11}px;'
+            f'width:{LABEL_WIDTH - 14}px">'
+            f'<span class="sym">{symbol_glyph(node.symbol)}</span>'
+            f'<span class="p">p = {probability:.4f}</span></span>')
+
+    for node in _internal(root):
+        x, y = position[id(node)]
+        zero, one = node.children()
+        junction = x - 34
+        ys = [position[id(child)][1] + top for child in (zero, one)]
+        for child, bit in ((zero, "0"), (one, "1")):
+            child_x, child_y = position[id(child)]
+            child_y += top
+            parts.append(f'<span class="wire h" style="left:{px(child_x)}px;top:{child_y}px;'
+                         f'width:{junction - child_x}px"></span>')
+            parts.append(f'<span class="bits" style="left:{px(junction) - 22}px;'
+                         f'top:{child_y - 9}px">{bit}</span>')
+        parts.append(f'<span class="wire v" style="left:{px(junction)}px;top:{min(ys)}px;'
+                     f'height:{max(ys) - min(ys)}px"></span>')
+        parts.append(f'<span class="wire h" style="left:{px(junction)}px;top:{y + top}px;'
+                     f'width:{x - junction}px"></span>')
+        parts.append(f'<span class="total" style="left:{px(junction) + 3}px;'
+                     f'top:{y + top - 17}px">{node.weight / total:.4f}</span>')
+
+    return (f'<div class="huff" style="width:{LABEL_WIDTH + width}px;height:{height}px">'
+            + "".join(parts) + "</div>")
+
+
+# --------------------------------------------------------------------------- #
+# Hamming circles, in the layout of lecture 9 slide 21
+# --------------------------------------------------------------------------- #
+RADIUS = 100
+CENTRES = {"red": (-52.0, -30.0), "green": (52.0, -30.0), "blue": (0.0, 60.0)}
+VALUE_POINTS = {
+    "red-green-blue": (0.0, 4.0),
+    "red-green": (0.0, -52.0),
+    "red-blue": (-40.0, 38.0),
+    "green-blue": (40.0, 38.0),
+    "red": (-82.0, -30.0),
+    "green": (82.0, -30.0),
+    "blue": (0.0, 128.0),
+}
+REGION_NAMES = {
+    "red": "red only", "green": "green only", "blue": "blue only",
+    "red-green": "red + green", "red-blue": "red + blue",
+    "green-blue": "green + blue", "red-green-blue": "all three",
+}
+CIRCLE_LABELS = {"red": (-104.0, -104.0), "green": (104.0, -104.0), "blue": (0.0, 178.0)}
+
+
+OX, OY = 196.0, 152.0
+
+
+def hamming_venn_html(layout, *, title: str | None = None) -> str:
+    """Draw the three overlapping circles with the seven bit values inside."""
+    flagged = layout.flagged_region
+    parts = []
+    for circle in ("red", "green", "blue"):
+        x, y = CENTRES[circle]
+        state = "odd" if layout.parities[circle] else "even"
+        parts.append(
+            f'<span class="circle {circle} {state}" style="left:{x + OX - RADIUS}px;'
+            f'top:{y + OY - RADIUS}px;width:{2 * RADIUS}px;height:{2 * RADIUS}px"></span>')
+    if flagged is not None:
+        x, y = VALUE_POINTS[flagged.key]
+        parts.append(f'<span class="flag" style="left:{x + OX - 26}px;top:{y + OY - 26}px"></span>')
+    for region in layout.values:
+        x, y = VALUE_POINTS[region]
+        role = "parity" if region in ("red", "green", "blue") else "data"
+        label = {"red": "p1", "green": "p2", "blue": "p4",
+                 "red-green": "d1", "red-blue": "d2",
+                 "green-blue": "d3", "red-green-blue": "d4"}[region]
+        parts.append(
+            f'<span class="value {role}" style="left:{x + OX}px;top:{y + OY}px">'
+            f'{layout.values[region]}<em>{label}</em></span>')
+    for circle, (x, y) in CIRCLE_LABELS.items():
+        parts.append(f'<span class="cname {circle}" style="left:{x + OX}px;'
+                     f'top:{y + OY}px">{circle}</span>')
+
+    legend = " · ".join(
+        f'<span class="{circle}">{circle}: parity {"ERROR" if layout.parities[circle] else "OK"}</span>'
+        for circle in ("red", "green", "blue"))
+    heading = f'<p class="gridtitle">{escape(title)}</p>' if title else ""
+    verdict = ("no circle is odd, so the receiver reads no error"
+               if flagged is None
+               else f"error must be in the bit shared by {REGION_NAMES[flagged.key]}")
+    return (heading
+            + f'<div class="vennwrap"><div class="venn">{"".join(parts)}</div>'
+            + f'<div class="vennside"><p class="verdict">{escape(verdict)}</p>'
+            + f'<p class="vennlegend">{legend}</p>'
+            + f'<p class="vennlegend mono">{escape(layout.codeword)}</p></div></div>')
+
+
+def zigzag_grid() -> str:
+    """The 8x8 grid numbered 1 to 64 along the zigzag path (lecture 8 slide 13)."""
+    from infotheory.image_codec import _Z
+
+    order = np.zeros((8, 8), dtype=int)
+    for step, (row, column) in enumerate(zip(*_Z), start=1):
+        order[row, column] = step
+    rows = "".join("<tr>" + "".join(f"<td>{value}</td>" for value in row_values) + "</tr>"
+                   for row_values in order)
+    return f'<table class="grid small"><tbody>{rows}</tbody></table>'
+
+
+def pairs_table(pairs, words, *, limit: int = 24) -> str:
+    """Run-length symbols with the Huffman codeword chosen for each."""
+    head = ('<table class="freq"><thead><tr><th class="num">#</th><th class="num">Run</th>'
+            '<th class="num">Coefficient</th><th>Codeword</th>'
+            '<th class="num">Bits</th></tr></thead><tbody>')
+    rows = []
+    total = 0
+    for index, ((count, value), word) in enumerate(zip(pairs, words)):
+        if index >= limit:
+            break
+        total += count
+        note = ""
+        if total >= 64 and index == len(pairs) - 1:
+            note = ' <span class="eob">end of block</span>'
+        rows.append(f'<tr><td class="num">{index + 1}</td><td class="num">{count}</td>'
+                    f'<td class="num">{value}</td><td class="code">{word}</td>'
+                    f'<td class="num">{len(word)}{note}</td></tr>')
+    hidden = len(pairs) - min(len(pairs), limit)
+    tail = (f'<tr><td colspan="5" class="gridnote">{hidden} more runs in this block</td></tr>'
+            if hidden > 0 else "")
+    return head + "".join(rows) + tail + "</tbody></table>"
+
+
+def data_table(headers, rows, *, table_class: str = "freq", align=None) -> str:
+    """A plain table from (text, css class) cells, used for the Hamming stages.
+
+    Each header carries the class of the cells below it, so a header sits over
+    the values it names: numeric columns right-aligned with a right-aligned
+    header, everything else centred with a centred header.
+    """
+    column_classes = []
+    for index in range(len(headers)):
+        css = "num" if index and align != "left" else ""
+        for row in rows:
+            if index < len(row):
+                cell = row[index]
+                css = cell[1] if isinstance(cell, tuple) else (
+                    "num" if index and align != "left" else "")
+                break
+        column_classes.append(css)
+    head = "".join(
+        f'<th{" class=\"num\"" if column_classes[index] == "num" else ""}>'
+        f'{escape(str(header))}</th>'
+        for index, header in enumerate(headers))
+    body = []
+    for row in rows:
+        cells = []
+        for index, cell in enumerate(row):
+            if isinstance(cell, tuple):
+                text, css = cell
+            else:
+                text, css = cell, "num" if index and align != "left" else ""
+            cells.append(f'<td class="{css}">{text}</td>')
+        body.append("<tr>" + "".join(cells) + "</tr>")
+    return (f'<table class="{table_class}"><thead><tr>{head}</tr></thead><tbody>'
+            + "".join(body) + "</tbody></table>")

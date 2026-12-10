@@ -269,15 +269,18 @@ class FrameTests(unittest.TestCase):
     def test_quantized_coefficient_bounds_are_inclusive(self):
         metadata = _image_metadata()
         metadata["quantization_tables"] = [[[1] * 8 for _ in range(8)] for _ in range(2)]
-        for value in (-1024, -1023, 1019, 1020):
+        # The transmitted DC is a difference against the previous block, so the
+        # accepted range spans two DC values: 1016 - (-1024) = 2040.
+        for value in (-2040, -1024, -1023, 1019, 1020, 2040):
             metadata["codebook"] = [[[64, value], "0"]]
             with self.subTest(coefficient=value):
                 received = parse_frame(serialize_frame(CodecID.IMAGE, metadata, "0"))
                 self.assertEqual(received.metadata["codebook"], metadata["codebook"])
-        for value in (-1025, 1021, True, 1.5):
+        for value in (-2041, 2041, True, 1.5):
             metadata["codebook"] = [[[64, value], "0"]]
             with self.subTest(coefficient=value):
-                with self.assertRaisesRegex(FrameError, "coefficient must be an integer from -1024 to 1020"):
+                with self.assertRaisesRegex(FrameError,
+                                            "coefficient must be an integer from -2040 to 2040"):
                     parse_frame(_wire_frame(json.dumps(metadata).encode("utf-8"), codec=3))
                 with self.assertRaises(FrameError):
                     serialize_frame(CodecID.IMAGE, metadata, "0")

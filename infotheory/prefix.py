@@ -51,15 +51,116 @@ def validate_prefix_codebook_limits[Symbol](
             raise PrefixDecodeError(f"Codebook trie node estimate exceeds the limit of {limits.max_trie_nodes} nodes.")
 
 
-@dataclass(slots=True)
-class _Leaf[Symbol]:
-    symbol: Symbol
+@dataclass(frozen=True, slots=True)
+class HuffmanNode[Symbol]:
+    """One node of a Huffman tree, with the merged weight it carries.
+
+    A leaf holds a symbol; a branch holds its zero child and its one child.
+    ``order`` is the creation order, which is what breaks ties between equal
+    weights in the builder.
+    """
+
+    weight: int
+    order: int
+    symbol: Symbol | None = None
+    zero: "HuffmanNode[Symbol] | None" = None
+    one: "HuffmanNode[Symbol] | None" = None
+
+    @property
+    def is_leaf(self) -> bool:
+        """Whether this node is a leaf of the tree."""
+        return self.symbol is not None
+
+    def children(self) -> tuple["HuffmanNode[Symbol] | None", "HuffmanNode[Symbol] | None"]:
+        """The zero child and the one child, in that order."""
+        return self.zero, self.one
+
+    def leaves(self) -> Iterator[tuple[Symbol, str]]:
+        """Yield every (symbol, codeword) pair below this node, in code order."""
+        pending = [(self, "")]
+        while pending:
+            node, word = pending.pop()
+            if node.is_leaf:
+                yield node.symbol, word or "0"
+                continue
+            pending.append((node.one, word + "1"))
+            pending.append((node.zero, word + "0"))
 
 
-@dataclass(slots=True)
-class _HuffmanBranch[Symbol]:
-    zero: _Leaf[Symbol] | _HuffmanBranch[Symbol]
-    one: _Leaf[Symbol] | _HuffmanBranch[Symbol]
+def build_huffman_tree[Symbol](
+    frequencies: Mapping[Symbol, int],
+    *,
+    symbol_order_key: Callable[[Symbol], object] | None = None,
+) -> HuffmanNode[Symbol] | None:
+    """Build the merge tree itself, with the same tie-breaking as the codebook.
+
+    The dashboard draws this tree, so the tree and the codebook must agree:
+    every leaf's codeword is the path of zero/one edges from the root.
+    An empty alphabet yields None and a singleton yields a single leaf.
+    """
+    if any(type(count) is not int or count <= 0 for count in frequencies.values()):
+        raise ValueError("Frequencies must be positive integers.")
+    if not frequencies:
+        return None
+
+    ordered_symbols = [
+        (symbol, symbol if symbol_order_key is None else symbol_order_key(symbol))
+        for symbol in frequencies
+    ]
+    heap: list[tuple[int, int, int, HuffmanNode[Symbol]]] = []
+    try:
+        ordered_symbols.sort(key=lambda entry: entry[1])
+        rank = 0
+        previous_key = ordered_symbols[0][1]
+        for creation_order, (symbol, key) in enumerate(ordered_symbols):
+            if creation_order and key != previous_key:
+                if not previous_key < key:
+                    raise TypeError("Distinct ordering values must be strictly ordered.")
+                rank += 1
+            heap.append((frequencies[symbol], rank, creation_order,
+                         HuffmanNode(frequencies[symbol], creation_order, symbol)))
+            previous_key = key
+    except TypeError as error:
+        if symbol_order_key is None:
+            raise TypeError(
+                "Huffman symbols must be mutually orderable. Supply symbol_order_key."
+            ) from error
+        raise TypeError("symbol_order_key must return mutually orderable values.") from error
+
+    heapify(heap)
+    creation_order = len(heap)
+    while len(heap) > 1:
+        first_count, first_rank, _, first = heappop(heap)
+        second_count, second_rank, _, second = heappop(heap)
+        # The larger subtree takes the 0 edge; on a tie the first popped does.
+        zero, one = (first, second) if first_count == second_count else (second, first)
+        heappush(heap, (
+            first_count + second_count,
+            min(first_rank, second_rank),
+            creation_order,
+            HuffmanNode(first_count + second_count, creation_order, None, zero, one),
+        ))
+        creation_order += 1
+    return heap[0][3]
+
+
+def codebook_from_tree[Symbol](root: HuffmanNode[Symbol]) -> dict[Symbol, str]:
+    """Read the codeword of every leaf off the tree."""
+    return {symbol: word for symbol, word in root.leaves()}
+
+
+def merge_order[Symbol](root: HuffmanNode[Symbol] | None) -> list[HuffmanNode[Symbol]]:
+    """Return the internal nodes in the order the builder created them."""
+    if root is None:
+        return []
+    pending, found = [root], []
+    while pending:
+        node = pending.pop()
+        if node.is_leaf:
+            continue
+        found.append(node)
+        pending.extend(child for child in node.children() if child is not None)
+    return sorted(found, key=lambda node: node.order)
 
 
 def build_huffman_codebook[Symbol](
@@ -76,63 +177,13 @@ def build_huffman_codebook[Symbol](
     first child popped on 0 when the two counts are equal. An empty alphabet
     yields an empty codebook and a singleton uses codeword 0.
     """
-    if any(type(count) is not int or count <= 0 for count in frequencies.values()):
-        raise ValueError("Frequencies must be positive integers.")
-    if not frequencies:
-        return {}
+    root = build_huffman_tree(frequencies, symbol_order_key=symbol_order_key)
+    return {} if root is None else codebook_from_tree(root)
 
-    ordered_symbols = [
-        (symbol, symbol if symbol_order_key is None else symbol_order_key(symbol))
-        for symbol in frequencies
-    ]
-    heap: list[tuple[int, int, int, _Leaf[Symbol] | _HuffmanBranch[Symbol]]] = []
-    try:
-        ordered_symbols.sort(key=lambda entry: entry[1])
-        rank = 0
-        previous_key = ordered_symbols[0][1]
-        for creation_order, (symbol, key) in enumerate(ordered_symbols):
-            # Equal keys share a rank so node creation order breaks remaining ties.
-            if creation_order and key != previous_key:
-                if not previous_key < key:
-                    raise TypeError("Distinct ordering values must be strictly ordered.")
-                rank += 1
-            heap.append((frequencies[symbol], rank, creation_order, _Leaf(symbol)))
-            previous_key = key
-    except TypeError as error:
-        if symbol_order_key is None:
-            raise TypeError(
-                "Huffman symbols must be mutually orderable. Supply symbol_order_key."
-            ) from error
-        raise TypeError("symbol_order_key must return mutually orderable values.") from error
 
-    heapify(heap)
-    creation_order = len(heap)
-    while len(heap) > 1:
-        first_count, first_rank, _, first = heappop(heap)
-        second_count, second_rank, _, second = heappop(heap)
-        branch = (
-            _HuffmanBranch(first, second)
-            if first_count == second_count
-            else _HuffmanBranch(second, first)
-        )
-        heappush(heap, (
-            first_count + second_count,
-            min(first_rank, second_rank),
-            creation_order,
-            branch,
-        ))
-        creation_order += 1
-
-    codebook = {}
-    pending = [(heap[0][3], "")]
-    while pending:
-        node, word = pending.pop()
-        if isinstance(node, _Leaf):
-            codebook[node.symbol] = word or "0"
-        else:
-            pending.append((node.one, word + "1"))
-            pending.append((node.zero, word + "0"))
-    return codebook
+@dataclass(slots=True)
+class _Leaf[Symbol]:
+    symbol: Symbol
 
 
 @dataclass(slots=True)

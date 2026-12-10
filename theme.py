@@ -112,6 +112,149 @@ _CSS = """
 }
 .failed {color: #B3261E; background: rgba(179, 38, 30, .09); border-radius: 2px; padding: 0 1px;}
 .flipped {color: #B3261E; font-weight: 700; background: rgba(179, 38, 30, .12); border-radius: 2px;}
+
+/* ---------- drawings: tables from the lectures ---------- */
+.tablewrap {overflow-x: auto; margin: .2rem 0 .4rem;}
+table.sf, table.freq {
+  border-collapse: separate; border-spacing: 0; width: 100%;
+  font-size: .86rem; font-variant-numeric: tabular-nums; background: #FFFFFF;
+}
+table.sf th, table.freq th {
+  font-size: .72rem; font-weight: 700; letter-spacing: .06em;
+  color: #5C6F76; padding: .35rem .45rem; border-bottom: 1px solid #B9C6C9; white-space: nowrap;
+}
+table.sf td, table.freq td {padding: .26rem .45rem; text-align: center; border-bottom: 1px solid #EDF1F1;}
+table.sf td.num, table.freq td.num {text-align: right; font-variant-numeric: tabular-nums;}
+table.sf th.num, table.freq th.num {text-align: right;}
+table.sf td.sym, table.freq td.sym {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem;
+}
+table.sf td.code, table.freq td.code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: .08em; color: #10262E;
+}
+table.sf td.step {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: #10262E; min-width: 1.6rem;
+}
+table.sf td.grp-left {border-left: 1px solid #10262E;}
+table.sf td.grp-right {border-right: 1px solid #10262E;}
+table.sf td.grp-top {border-top: 1px solid #10262E;}
+table.sf td.grp-bottom {border-bottom: 1px solid #10262E;}
+table.sf td.rule, table.freq td.rule {border-bottom: 1px solid #10262E;}
+.eob {color: #1F6F7A; font-size: .72rem; letter-spacing: .04em; text-transform: uppercase;}
+.ok {color: #1F6F7A; font-weight: 600;}
+.bad {color: #B3261E; font-weight: 600;}
+
+/* ---------- 8x8 number grids ---------- */
+table.grid {
+  border-collapse: collapse; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .74rem; font-variant-numeric: tabular-nums; margin: .1rem 0 .3rem;
+}
+table.grid td {
+  border: 1px solid #EDF1F1; padding: .16rem .3rem; text-align: right; min-width: 1.9rem;
+  color: #22343B;
+}
+table.grid td.dc {background: #EAF3F4; color: #10262E; font-weight: 700;}
+table.grid.small {font-size: .66rem;}
+table.grid.small td {padding: .1rem .2rem; min-width: 1.4rem; text-align: center; color: #5C6F76;}
+.gridtitle {
+  margin: .1rem 0 .25rem; font-size: .7rem; font-weight: 700; letter-spacing: .09em;
+  text-transform: uppercase; color: #5C6F76;
+}
+.gridnote {margin: .1rem 0 .6rem; font-size: .76rem; color: #5C6F76;}
+
+/* ---------- Huffman merge diagram ---------- */
+.huff {position: relative; margin: .2rem 0 .6rem;}
+.huff .wire {position: absolute; background: #9FB3B8;}
+.huff .wire.h {height: 1px;}
+.huff .wire.v {width: 1px;}
+.huff .leaf {
+  position: absolute; text-align: right; font-size: .72rem; color: #3C5560;
+  white-space: nowrap; line-height: 1.35;
+}
+.huff .leaf .sym {font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #10262E;}
+.huff .leaf .p {color: #5C6F76; margin-left: .35rem;}
+.huff .bits {
+  position: absolute; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .68rem; color: #1F6F7A; font-weight: 700; text-align: right; width: 1rem;
+  background: #FFFFFF; line-height: 1.1; z-index: 2;
+}
+.huff .total {
+  position: absolute; font-size: .66rem; color: #B3261E; font-weight: 600;
+  background: #FFFFFF; padding: 0 .1rem; line-height: 1.15; z-index: 2; white-space: nowrap;
+}
+.huff.single {display: flex; align-items: center; gap: .5rem; height: 2rem;}
+.huff.single .leaf {position: static; text-align: left;}
+
+/* ---------- Hamming circles ---------- */
+.vennwrap {display: flex; align-items: center; gap: 1.4rem; flex-wrap: wrap; margin: .2rem 0 .5rem;}
+.venn {position: relative; width: 384px; height: 400px; flex: 0 0 auto;}
+.venn .circle {position: absolute; border-radius: 50%; border: 2px solid; box-sizing: border-box; opacity: .95;}
+.venn .circle.red {border-color: #C0392B;}
+.venn .circle.green {border-color: #1E8449;}
+.venn .circle.blue {border-color: #2C3E9A;}
+.venn .circle.odd {border-width: 4px;}
+.venn .flag {
+  position: absolute; width: 52px; height: 52px; border-radius: 50%;
+  background: rgba(179, 38, 30, .13); border: 1px dashed #B3261E;
+}
+.venn .value {
+  position: absolute; transform: translate(-50%, -50%); text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.1rem; font-weight: 700; color: #10262E; line-height: 1.05;
+}
+.venn .value em {
+  display: block; font-style: normal; font-size: .6rem; font-weight: 600;
+  letter-spacing: .06em; color: #5C6F76; text-transform: uppercase;
+}
+.venn .value.parity {color: #1F6F7A;}
+.venn .cname {
+  position: absolute; transform: translate(-50%, -50%); font-size: .66rem;
+  font-weight: 700; letter-spacing: .12em; text-transform: uppercase;
+}
+.venn .cname.red {color: #C0392B;}
+.venn .cname.green {color: #1E8449;}
+.venn .cname.blue {color: #2C3E9A;}
+.vennside {flex: 1 1 220px; min-width: 200px;}
+.verdict {margin: 0 0 .5rem; font-size: .92rem; color: #10262E;}
+.vennlegend {margin: 0 0 .3rem; font-size: .78rem; color: #5C6F76;}
+.vennlegend.mono {font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; letter-spacing: .12em;}
+.vennlegend .red {color: #C0392B; font-weight: 600;}
+.vennlegend .green {color: #1E8449; font-weight: 600;}
+.vennlegend .blue {color: #2C3E9A; font-weight: 600;}
+
+/* ---------- click to enlarge ---------- */
+.zoomwrap {
+  display: block; position: relative; margin: .1rem 0 .2rem;
+  border: 1px solid #E2E8E9; border-radius: 6px; background: #FFFFFF; padding: 4px;
+}
+.zoomwrap input {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0;
+  cursor: zoom-in; z-index: 3;
+}
+.zoomwrap input:checked {
+  position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 990;
+  background: rgba(16, 38, 46, .88); cursor: zoom-out;
+}
+.zoomwrap img {display: block; width: 100%; height: auto; border-radius: 3px;}
+.zoomwrap input:checked ~ img {
+  position: fixed; inset: 0; margin: auto; z-index: 991; pointer-events: none;
+  width: auto; height: auto; min-width: min(70vw, 720px);
+  max-width: 92vw; max-height: 86vh; background: #FFFFFF; padding: 8px;
+  border-radius: 6px; box-shadow: 0 18px 50px rgba(0, 0, 0, .35);
+}
+.zoomhint {
+  display: block; margin: 4px 0 0 2px; pointer-events: none;
+  font-size: .64rem; letter-spacing: .08em; text-transform: uppercase; color: #5C7076;
+}
+.zoomwrap input:checked ~ .zoomhint {visibility: hidden;}
+.blkmark {
+  position: absolute; border: 3px solid #B3261E; box-sizing: border-box;
+  background: rgba(179, 38, 30, .22); pointer-events: none; z-index: 2;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .95);
+}
+
 """
 
 _MASTHEAD = """

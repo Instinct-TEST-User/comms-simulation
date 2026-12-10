@@ -114,10 +114,15 @@ class ImageCodecTests(unittest.TestCase):
                 self.assertLess(mse, 2)
                 pairs = iter(decode_prefix(frame.payload_bits, result.codebook))
                 for component in range(3):
+                    previous = 0
                     for y in range((h+7)//8):
                         for x in range((w+7)//8):
                             diag = result.inspect_block(component, y, x)
                             q = codec._read_block(pairs)
+                            # The stream carries the DC difference; the receiver
+                            # adds it to the running DC of the same component.
+                            self.assertEqual(int(q[0, 0]), diag["dc_difference"])
+                            previous = codec._restore_dc(q, previous)
                             np.testing.assert_equal(q, diag["quantized"])
                             if x == y == 0:
                                 np.testing.assert_equal(q, decoded.first_blocks[component])
