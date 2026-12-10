@@ -244,13 +244,14 @@ table.grid.small td {padding: .1rem .2rem; min-width: 1.4rem; text-align: center
   border-radius: 6px; box-shadow: 0 18px 50px rgba(0, 0, 0, .35);
 }
 .zoomhint {
-  position: absolute; right: 8px; bottom: 8px; z-index: 2; pointer-events: none;
-  font-size: .64rem; letter-spacing: .08em; text-transform: uppercase;
-  color: #FFFFFF; background: rgba(16, 38, 46, .62); padding: .16rem .4rem; border-radius: 3px;
+  display: block; margin: 4px 0 0 2px; pointer-events: none;
+  font-size: .64rem; letter-spacing: .08em; text-transform: uppercase; color: #5C7076;
 }
+.zoomwrap input:checked ~ .zoomhint {visibility: hidden;}
 .blkmark {
-  position: absolute; border: 2px solid #B3261E; box-sizing: border-box;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, .85) inset; pointer-events: none; z-index: 2;
+  position: absolute; border: 3px solid #B3261E; box-sizing: border-box;
+  background: rgba(179, 38, 30, .22); pointer-events: none; z-index: 2;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .95);
 }
 
 """

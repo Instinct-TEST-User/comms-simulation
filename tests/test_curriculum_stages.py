@@ -18,7 +18,11 @@ from infotheory.hamming import (
     block_layout,
     block_regions,
     circle_parity,
+    decode_block,
+    decode_block_extended,
     encode_block,
+    encode_block_extended,
+    flip_bits,
     locate_region,
 )
 from infotheory.prefix import build_huffman_codebook, build_huffman_tree, codebook_from_tree, merge_order
@@ -239,3 +243,68 @@ class TextEncodingTraceTests(unittest.TestCase):
         huffman = encode_text(text, "huffman")
         self.assertEqual(codebook_from_tree(build_huffman_tree(huffman.statistics.frequencies)),
                          huffman.codebook)
+
+
+class ExtendedHammingTests(unittest.TestCase):
+    """The (8,4) code: one overall parity bit separates one error from two."""
+
+    DATA = ("0000", "0001", "1010", "1111")
+
+    def test_extra_bit_makes_every_word_even(self):
+        for data in self.DATA:
+            seven = encode_block(data)
+            eight = encode_block_extended(data)
+            self.assertEqual(len(eight), 8)
+            self.assertEqual(eight[:7], seven)
+            self.assertEqual(eight.count("1") % 2, 0)
+            self.assertEqual(int(eight[7]), seven.count("1") % 2)
+
+    def test_no_error_is_reported_as_clean(self):
+        for data in self.DATA:
+            eight = encode_block_extended(data)
+            diagnostic = decode_block_extended(eight)
+            self.assertEqual(diagnostic.verdict, "none")
+            self.assertFalse(diagnostic.error_detected)
+            self.assertFalse(diagnostic.corrected)
+            self.assertEqual(diagnostic.data_bits, data)
+
+    def test_every_single_error_is_corrected(self):
+        for data in self.DATA:
+            eight = encode_block_extended(data)
+            for position in range(1, 9):
+                with self.subTest(data=data, position=position):
+                    diagnostic = decode_block_extended(flip_bits(eight, (position,)))
+                    self.assertEqual(diagnostic.verdict,
+                                     "single" if position < 8 else "parity")
+                    self.assertTrue(diagnostic.corrected)
+                    self.assertEqual(diagnostic.corrected_position, position)
+                    self.assertEqual(diagnostic.corrected_codeword, eight)
+                    self.assertEqual(diagnostic.data_bits, data)
+
+    def test_every_two_error_block_is_detected_and_left_alone(self):
+        for data in self.DATA:
+            eight = encode_block_extended(data)
+            for first in range(1, 9):
+                for second in range(first + 1, 9):
+                    with self.subTest(data=data, positions=(first, second)):
+                        received = flip_bits(eight, (first, second))
+                        diagnostic = decode_block_extended(received)
+                        self.assertEqual(diagnostic.verdict, "double")
+                        self.assertTrue(diagnostic.error_detected)
+                        self.assertFalse(diagnostic.corrected)
+                        self.assertIsNone(diagnostic.corrected_position)
+                        self.assertEqual(diagnostic.corrected_codeword, received)
+                        self.assertEqual(diagnostic.overall_parity, 0)
+
+    def test_two_errors_would_fool_the_seven_bit_receiver(self):
+        """The (7,4) decoder flips a third bit, which is why (8,4) exists."""
+        eight = encode_block_extended("1010")
+        received = flip_bits(eight, (3, 5))
+        seven = decode_block(received[:7])
+        self.assertEqual(seven.syndrome, 6)
+        self.assertNotEqual(seven.data_bits, "1010")
+        self.assertNotEqual(seven.corrected_codeword, received[:7])
+
+    def test_flip_bits_rejects_positions_outside_the_word(self):
+        with self.assertRaises(ValueError):
+            flip_bits("1010", (5,))

@@ -146,7 +146,12 @@ def render(original: str, result, *, algorithm_key: str) -> None:
         st.subheader("Hamming decoding")
         common.hamming_decode_section(result, key_prefix="text")
 
-    # 9. source decoding
+    # 9. extended (8,4) code
+    with st.container(key="text_hamming_84"):
+        st.subheader("Hamming (8,4): the extra bit that detects two errors")
+        common.extended_hamming_section(selected.encoded_bits, key_prefix="text")
+
+    # 10. source decoding
     with st.container(key="text_source_decode"):
         st.subheader("Source decoding")
         recovered = result.coded.reception.output
@@ -168,10 +173,10 @@ def render(original: str, result, *, algorithm_key: str) -> None:
         st.markdown("**Recovered message**")
         st.html(H.text_panel(recovered if isinstance(recovered, str) else ""))
 
-    # 10. reconstruction
+    # 11. reconstruction
     with st.container(key="text_reconstruction"):
         st.subheader("Reconstruction")
         common.reconstruction_section(original, result, is_image=False)
 
-    # 11. deferred
+    # 12. deferred
     common.deferred_section(result, key_prefix="text")

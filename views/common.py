@@ -8,7 +8,15 @@ from math import isinf
 import numpy as np
 import streamlit as st
 
-from infotheory.hamming import block_layout, decode_block, encode_bits, encode_block
+from infotheory.hamming import (
+    block_layout,
+    decode_block,
+    decode_block_extended,
+    encode_bits,
+    encode_block,
+    encode_block_extended,
+    flip_bits,
+)
 from views import html as H
 
 
@@ -215,6 +223,99 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
                 note=f"{len(corrected):,} data bits after correction · "
                      f"{len(differences):,} differ from what the sender encoded · "
                      f"showing the first {min(len(corrected), 240)}.")
+
+
+# --------------------------------------------------------------------------- #
+# extended (8,4) code
+# --------------------------------------------------------------------------- #
+def extended_hamming_section(bits: str, *, key_prefix: str) -> None:
+    """The (8,4) code: one overall parity bit separates one error from two."""
+    st.caption(
+        "The (7,4) decoder above flips the bit its circles name, so it repairs one error per "
+        "block. It cannot tell a one-error block from a two-error block: two errors leave the "
+        "circles pointing at a third bit, the decoder flips that bit, and it reports success "
+        "while the data is wrong. One overall parity bit over the whole word separates the two "
+        "cases. The lectures cover only (7,4); this section follows the standard definition of "
+        "the extended code, and the chain above still transmits (7,4).")
+    blocks = (len(bits) + 3) // 4
+    if blocks == 0:
+        st.caption("There are no data bits to encode.")
+        return
+    choices = [f"Block {index + 1} · {bits[4 * index:4 * index + 4].ljust(4, '0')}"
+               for index in range(min(blocks, 40))]
+    chosen = st.selectbox("Block for the (8,4) demonstration", choices,
+                          key=f"{key_prefix}_extended_block", label_visibility="collapsed")
+    position = choices.index(chosen)
+    data = bits[4 * position:4 * position + 4].ljust(4, "0")
+    seven = encode_block(data)
+    eight = encode_block_extended(data)
+
+    st.html(H.data_table(
+        ["Data bits", "Seven-bit (7,4) word", "Overall parity bit", "Eight-bit (8,4) word"],
+        [[(f'<span class="mono">{data}</span>', "code"),
+          (f'<span class="mono">{seven}</span>', "code"),
+          (f'<span class="mono">{eight[7]}</span>', "code"),
+          (f'<span class="mono">{eight}</span>', "code")]]))
+    st.caption("The eighth bit is 0 when the seven-bit word already holds an even number of ones "
+               "and 1 when it does not, so every (8,4) word has even parity.")
+
+    st.markdown("**What the receiver concludes**")
+    cases = (
+        ("No error", eight),
+        ("One error, position 3", flip_bits(eight, (3,))),
+        ("Two errors, positions 3 and 5", flip_bits(eight, (3, 5))),
+        ("Only the overall parity bit", flip_bits(eight, (8,))),
+    )
+    rows = []
+    for label, received in cases:
+        diagnostic = decode_block_extended(received)
+        rows.append([
+            label,
+            (f'<span class="mono">{received}</span>', "code"),
+            str(diagnostic.syndrome),
+            "even" if diagnostic.overall_parity == 0 else "odd",
+            (diagnostic.verdict_text, "bad" if diagnostic.verdict == "double" else "ok"),
+            (f'<span class="mono">{diagnostic.data_bits}</span>', "code"),
+        ])
+    st.html(H.data_table(
+        ["Case", "Received word", "Syndrome", "Total parity", "Verdict", "Data out"], rows))
+    st.caption("A nonzero syndrome with odd total parity is one error. A nonzero syndrome with "
+               "even total parity cannot be one error, so it is reported and left alone. Two "
+               "errors never flip a bit here.")
+
+    st.markdown("**The two-error case, in full**")
+    received = flip_bits(eight, (3, 5))
+    seven_receiver = decode_block(received[:7])
+    extended = decode_block_extended(received)
+    st.html(H.data_table(
+        ["", "Sent word", "Received word"],
+        [["Bits", (f'<span class="mono">{eight}</span>', "code"),
+          (f'<span class="mono">{received}</span>', "code")]]))
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**(7,4) receiver**")
+        for label, value in (
+            ("Syndrome", str(seven_receiver.syndrome)),
+            ("Position it flips", str(seven_receiver.corrected_bit_position)),
+            ("Data it outputs", seven_receiver.data_bits),
+        ):
+            st.markdown(f"{label}: **{value}**")
+        st.caption(f"It reports a repaired block and outputs {seven_receiver.data_bits}, but the "
+                   f"sender put {data} on the channel. The error was never detected, so the "
+                   "damage reaches the source decoder.")
+    with right:
+        st.markdown("**(8,4) receiver**")
+        for label, value in (
+            ("Syndrome", str(extended.syndrome)),
+            ("Total parity", "even" if extended.overall_parity == 0 else "odd"),
+            ("Verdict", extended.verdict_text),
+        ):
+            st.markdown(f"{label}: **{value}**")
+        st.caption("The syndrome alone would point at position "
+                   f"{extended.syndrome}, exactly as the (7,4) receiver did. The even total "
+                   "parity says two bits changed, so the block is flagged as detected and not "
+                   "corrected, and the receiver asks for it again instead of passing wrong data "
+                   "on.")
 
 
 # --------------------------------------------------------------------------- #

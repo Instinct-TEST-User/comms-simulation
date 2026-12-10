@@ -4,6 +4,12 @@ Positions are one-based in transmission order: p1, p2, d1, p4, d2, d3, d4.
 A nonzero syndrome causes an attempted flip. Multiple errors can cause a
 wrong flip or a zero syndrome, so these diagnostics do not establish success.
 
+The extended code adds one overall parity bit to the seven-bit word. The
+lectures cover only (7,4); the (8,4) code below follows the standard definition,
+in which two errors change the circles' syndrome but leave the total parity
+even, so the receiver can tell "one error, corrected" from "two errors,
+detected and left alone".
+
 The course (lecture 9) draws the code as three overlapping circles, one per
 parity check. ``CIRCLE_POSITIONS`` holds the seven transmitted positions that
 belong to each circle, and ``REGIONS`` maps every region of that drawing to the
@@ -284,3 +290,113 @@ def decode_bits(
         if max_diagnostic_blocks is None or block_index < max_diagnostic_blocks:
             diagnostics.append(block)
     return HammingDecoding(decoded.getvalue(), tuple(diagnostics), indicated_blocks)
+
+
+# --------------------------------------------------------------------------- #
+# extended (8,4) code: one overall parity bit makes two errors detectable
+# --------------------------------------------------------------------------- #
+OVERALL_PARITY_POSITION = 8
+
+VERDICTS: dict[str, str] = {
+    "none": "no error",
+    "single": "one error, corrected",
+    "parity": "the overall parity bit is wrong, corrected",
+    "double": "two errors detected, not corrected",
+}
+
+
+def flip_bits(word: str, positions) -> str:
+    """Return the word with the given one-based positions flipped."""
+    _validate_bits(word)
+    flipped = list(word)
+    for position in positions:
+        if not 1 <= position <= len(word):
+            raise ValueError(f"Position {position} is outside a {len(word)}-bit word.")
+        index = position - 1
+        flipped[index] = "1" if flipped[index] == "0" else "0"
+    return "".join(flipped)
+
+
+@dataclass(frozen=True, slots=True)
+class ExtendedBlockDiagnostic:
+    """A received eight-bit word and what the extended receiver concludes."""
+
+    received_block: str
+    syndrome: int
+    overall_parity: int
+    verdict: str
+    corrected_codeword: str
+    data_bits: str
+
+    @property
+    def corrected_position(self) -> int | None:
+        """One-based position the receiver flipped, if it flipped one."""
+        if self.verdict == "single":
+            return self.syndrome
+        if self.verdict == "parity":
+            return OVERALL_PARITY_POSITION
+        return None
+
+    @property
+    def corrected(self) -> bool:
+        """Whether the receiver changed the word."""
+        return self.corrected_position is not None
+
+    @property
+    def error_detected(self) -> bool:
+        """Whether the receiver reports an error at all."""
+        return self.verdict != "none"
+
+    @property
+    def verdict_text(self) -> str:
+        """The conclusion, in the words the dashboard prints."""
+        return VERDICTS[self.verdict]
+
+
+def encode_block_extended(data_bits: str) -> str:
+    """Encode four data bits into one eight-bit extended Hamming codeword.
+
+    The first seven positions are the (7,4) word. Position eight is an overall
+    parity bit chosen so the whole word holds an even number of ones.
+    """
+    word = encode_block(data_bits)
+    return word + str(word.count("1") % 2)
+
+
+def decode_block_extended(received_block: str) -> ExtendedBlockDiagnostic:
+    """Decode one eight-bit block and say what the receiver concludes.
+
+    The seven check bits give the usual syndrome. The overall parity bit says
+    whether the word holds an odd number of ones, which is what separates one
+    error from two: with one error the syndrome is nonzero and the total parity
+    is odd, so the named bit is flipped; with two errors the syndrome is
+    nonzero and the total parity is even, so the receiver reports the block and
+    leaves it alone.
+    """
+    _validate_bits(received_block)
+    if len(received_block) != 8:
+        raise HammingInputError("A received extended block must contain exactly 8 bits.")
+    seven, overall = received_block[:7], int(received_block[7])
+    syndrome = _syndrome(seven)
+    overall_parity = (seven.count("1") + overall) % 2
+
+    if syndrome == 0 and overall_parity == 0:
+        verdict = "none"
+    elif syndrome == 0:
+        verdict = "parity"
+    elif overall_parity:
+        verdict = "single"
+    else:
+        verdict = "double"
+
+    codeword = received_block
+    if verdict == "single":
+        index = syndrome - 1
+        codeword = received_block[:index] + ("1" if received_block[index] == "0" else "0") \
+            + received_block[index + 1:]
+    elif verdict == "parity":
+        index = OVERALL_PARITY_POSITION - 1
+        codeword = received_block[:index] + ("1" if received_block[index] == "0" else "0") \
+            + received_block[index + 1:]
+    return ExtendedBlockDiagnostic(received_block, syndrome, overall_parity, verdict,
+                                   codeword, codeword[2] + codeword[4:7])

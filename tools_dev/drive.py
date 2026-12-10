@@ -111,7 +111,7 @@ def click_run(page: Page, which: int = 0) -> None:
 TEXT_SECTIONS = [
     "text_input_summary", "text_frequency", "text_shannon_fano", "text_huffman",
     "text_bitstreams", "text_hamming_encode", "text_channel", "text_hamming_decode",
-    "text_source_decode", "text_reconstruction",
+    "text_hamming_84", "text_source_decode", "text_reconstruction",
 ]
 
 IMAGE_SECTIONS = [

@@ -102,7 +102,7 @@ def _seed(value):
 
 def _channel_controls(prefix: str):
     """The four channel settings, one set per tab."""
-    eb_n0 = st.number_input("Eb/N0 (dB)", value=4.0, step=0.5, key=f"{prefix}_ebn0",
+    eb_n0 = st.number_input("Eb/N0 (dB)", value=8.0, step=0.5, key=f"{prefix}_ebn0",
                             help="Energy per logical frame bit divided by the noise spectral density.")
     zero_noise = st.checkbox("Zero-noise mode", key=f"{prefix}_zero")
     seed = st.text_input("Random seed", placeholder="Leave blank to generate a seed",
