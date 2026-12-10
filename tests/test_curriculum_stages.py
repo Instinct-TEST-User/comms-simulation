@@ -1,0 +1,241 @@
+"""The lecture-facing stages: Shannon-Fano splits, the Huffman tree, Hamming circles.
+
+Every case here is checked against the numbers printed on the course slides, so
+the dashboard's tables and drawings are pinned to the curriculum rather than to
+whatever the code happens to produce.
+"""
+
+import unittest
+from collections import Counter
+
+import numpy as np
+
+from infotheory import image_codec
+from infotheory.hamming import (
+    CIRCLE_POSITIONS,
+    REGION_BY_POSITION,
+    REGIONS,
+    block_layout,
+    block_regions,
+    circle_parity,
+    encode_block,
+    locate_region,
+)
+from infotheory.prefix import build_huffman_codebook, build_huffman_tree, codebook_from_tree, merge_order
+from infotheory.text_codec import (
+    build_shannon_fano_codebook,
+    encode_text,
+    self_information,
+    shannon_fano_tree,
+)
+
+LECTURE_FREQUENCIES = dict(zip(
+    ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"], [27, 20, 17, 16, 6, 6, 4, 4]))
+
+
+class ShannonFanoTreeTests(unittest.TestCase):
+    def test_lecture_table_codewords(self):
+        tree = shannon_fano_tree(LECTURE_FREQUENCIES)
+        self.assertEqual(tree.symbols, ("m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"))
+        self.assertEqual(tree.level_count, 4)
+        words = tree.codewords()
+        self.assertEqual(words, {"m1": "00", "m2": "01", "m3": "100", "m4": "101",
+                                 "m5": "1100", "m6": "1101", "m7": "1110", "m8": "1111"})
+
+    def test_lecture_group_boundaries_and_bits(self):
+        tree = shannon_fano_tree(LECTURE_FREQUENCIES)
+        boundaries = {level: [(group.start, group.end, group.bit) for group in tree.groups_at(level)]
+                      for level in range(1, 5)}
+        self.assertEqual(boundaries[1], [(0, 2, "0"), (2, 8, "1")])
+        self.assertEqual(boundaries[2], [(0, 1, "0"), (1, 2, "1"), (2, 4, "0"), (4, 8, "1")])
+        self.assertEqual(boundaries[3], [(2, 3, "0"), (3, 4, "1"), (4, 6, "0"), (6, 8, "1")])
+        self.assertEqual(boundaries[4], [(4, 5, "0"), (5, 6, "1"), (6, 7, "0"), (7, 8, "1")])
+
+    def test_steps_are_blank_once_a_symbol_is_resolved(self):
+        tree = shannon_fano_tree(LECTURE_FREQUENCIES)
+        self.assertEqual(tree.steps(0), ("0", "0"))
+        self.assertEqual(tree.steps(3), ("1", "0", "1"))
+        self.assertEqual(tree.steps(7), ("1", "1", "1", "1"))
+
+    def test_tree_always_reproduces_the_codebook(self):
+        texts = ["aab", "hello world", "information theory", "aaaa", "z" * 30 + "abc",
+                 "".join(chr(97 + n) for n in range(20))]
+        for text in texts:
+            with self.subTest(text=text[:12]):
+                frequencies = dict(Counter(text))
+                tree = shannon_fano_tree(frequencies)
+                from_steps = tree.codewords()
+                self.assertEqual(from_steps, build_shannon_fano_codebook(frequencies))
+
+    def test_single_symbol_has_no_split(self):
+        tree = shannon_fano_tree({"a": 5})
+        self.assertEqual((tree.symbols, tree.groups, tree.level_count), (("a",), (), 0))
+        self.assertEqual(tree.codewords(), {"a": "0"})
+
+    def test_self_information_matches_the_slide(self):
+        self.assertAlmostEqual(self_information(0.27), 1.8889, places=3)
+        self.assertAlmostEqual(self_information(0.04), 4.6439, places=3)
+        self.assertIsNone(self_information(0))
+
+
+class HuffmanTreeTests(unittest.TestCase):
+    def test_lecture_tree_codewords(self):
+        frequencies = {"a0": 50, "a1": 30, "a2": 15, "a3": 5}
+        root = build_huffman_tree(frequencies)
+        self.assertEqual(codebook_from_tree(root), {"a0": "0", "a1": "10", "a2": "110", "a3": "111"})
+        self.assertEqual(root.weight, 100)
+        self.assertEqual([node.weight for node in merge_order(root)], [20, 50, 100])
+
+    def test_lecture_seven_symbol_tree(self):
+        frequencies = {"x1": 350, "x2": 300, "x3": 200, "x4": 100, "x5": 40, "x6": 5, "x7": 5}
+        codes = codebook_from_tree(build_huffman_tree(frequencies))
+        self.assertEqual(codes, {"x1": "00", "x2": "01", "x3": "10", "x4": "110",
+                                 "x5": "1110", "x6": "11110", "x7": "11111"})
+
+    def test_tree_and_codebook_agree_on_ties_and_random_counts(self):
+        rng = np.random.default_rng(7)
+        for trial in range(40):
+            size = int(rng.integers(1, 12))
+            counts = rng.integers(1, 6, size=size)
+            frequencies = {f"s{index}": int(count) for index, count in enumerate(counts)}
+            with self.subTest(trial=trial):
+                self.assertEqual(codebook_from_tree(build_huffman_tree(frequencies)),
+                                 build_huffman_codebook(frequencies))
+
+    def test_larger_subtree_takes_the_zero_edge(self):
+        root = build_huffman_tree({"big": 9, "small": 1})
+        self.assertEqual(codebook_from_tree(root), {"big": "0", "small": "1"})
+        self.assertEqual(root.zero.symbol, "big")
+
+    def test_empty_and_single_symbol(self):
+        self.assertIsNone(build_huffman_tree({}))
+        root = build_huffman_tree({"only": 3})
+        self.assertTrue(root.is_leaf)
+        self.assertEqual(codebook_from_tree(root), {"only": "0"})
+
+    def test_every_leaf_weight_sums_to_the_total(self):
+        frequencies = dict(Counter("information theory shows how a message survives"))
+        root = build_huffman_tree(frequencies)
+        self.assertEqual(root.weight, sum(frequencies.values()))
+        self.assertEqual(sum(1 for _ in root.leaves()), len(frequencies))
+
+
+class HammingCircleTests(unittest.TestCase):
+    def test_region_table_covers_the_seven_positions_once(self):
+        self.assertEqual([region.position for region in REGIONS], list(range(1, 8)))
+        self.assertEqual(sorted(region.key for region in REGIONS),
+                         sorted({region.key for region in REGIONS}))
+        for position, region in REGION_BY_POSITION.items():
+            self.assertIn(position, [p for circle in region.circles for p in CIRCLE_POSITIONS[circle]])
+
+    def test_layout_places_the_codeword_bits(self):
+        codeword = encode_block("0011")
+        layout = block_layout(codeword)
+        self.assertEqual(layout.codeword, codeword)
+        for region in REGIONS:
+            self.assertEqual(layout.values[region.key], int(codeword[region.position - 1]))
+
+    def test_every_valid_codeword_has_three_even_circles(self):
+        for data in ("0000", "0011", "1011", "1111"):
+            with self.subTest(data=data):
+                layout = block_layout(encode_block(data))
+                self.assertEqual(layout.parities, {"red": 0, "green": 0, "blue": 0})
+                self.assertIsNone(layout.flagged_region)
+
+    def test_parity_bits_are_the_bits_the_encoder_added(self):
+        layout = block_layout(encode_block("0011"))
+        codeword = layout.codeword
+        self.assertEqual(layout.parity_bits,
+                         {"red": int(codeword[0]), "green": int(codeword[1]), "blue": int(codeword[3])})
+
+    def test_every_single_bit_error_points_at_its_own_region(self):
+        for data in ("0000", "1011"):
+            codeword = encode_block(data)
+            for region in REGIONS:
+                position = region.position
+                flipped = codeword[:position - 1] + str(1 - int(codeword[position - 1])) + codeword[position:]
+                with self.subTest(data=data, region=region.key):
+                    layout = block_layout(flipped)
+                    self.assertEqual(layout.odd_circles, region.circles)
+                    self.assertEqual(layout.flagged_region, region)
+                    self.assertEqual(locate_region(flipped), region)
+
+    def test_regions_split_data_and_parity_bits(self):
+        roles = {region.label: region.role for region in REGIONS}
+        self.assertEqual(roles, {"p1": "parity", "p2": "parity", "p4": "parity",
+                                 "d1": "data", "d2": "data", "d3": "data", "d4": "data"})
+        self.assertEqual({region.key for region in REGIONS if region.is_parity},
+                         {"red", "green", "blue"})
+
+    def test_circle_parity_counts_the_bits_inside_one_circle(self):
+        codeword = encode_block("0110")
+        for circle in CIRCLE_POSITIONS:
+            with self.subTest(circle=circle):
+                total = sum(int(codeword[position - 1]) for position in CIRCLE_POSITIONS[circle])
+                self.assertEqual(circle_parity(codeword, circle), total % 2)
+
+    def test_regions_report_rejects_bad_input(self):
+        with self.assertRaises(ValueError):
+            block_regions("010101")
+        with self.assertRaises(ValueError):
+            circle_parity("0101010", "mauve")
+
+
+class ImageTraceTests(unittest.TestCase):
+    def setUp(self):
+        rng = np.random.default_rng(3)
+        self.rgb = rng.integers(0, 256, size=(19, 21, 3), dtype=np.uint8)
+        self.image = image_codec.encode_image(self.rgb, quality=60)
+
+    def test_forward_trace_matches_inspect_block(self):
+        trace = self.image.block_trace(0, 1, 1)
+        stages = self.image.inspect_block(0, 1, 1)
+        np.testing.assert_array_equal(trace.quantized, stages["quantized"])
+        np.testing.assert_array_equal(trace.shifted, stages["shifted"])
+        self.assertEqual(trace.bits, stages["bits"])
+        self.assertEqual(trace.dc_difference, trace.dc - trace.previous_dc)
+        self.assertEqual(trace.zigzag[0], trace.dc)
+
+    def test_previous_dc_follows_transmission_order(self):
+        self.assertEqual(self.image.previous_dc(0, 0, 0), 0)
+        self.assertEqual(self.image.previous_dc(0, 0, 1), int(self.image.quantized_block(0, 0, 0)[0, 0]))
+        # A new block row continues from the last block of the row above.
+        self.assertEqual(self.image.previous_dc(0, 1, 0),
+                         int(self.image.quantized_block(0, 0, 2)[0, 0]))
+
+    def test_clean_payload_replays_every_decode_stage(self):
+        trace = image_codec.decode_grid_trace(self.image.payload_bits, self.image.metadata, 1, 1)
+        self.assertEqual((trace.decoded_blocks, trace.damaged_blocks), (3 * 3 * 3, 0))
+        self.assertIsNone(trace.note)
+        for component in range(3):
+            stages = self.image.inspect_block(component, 1, 1)
+            block = trace.block(component)
+            np.testing.assert_array_equal(block.quantized, stages["quantized"])
+            np.testing.assert_array_equal(block.dequantized, stages["dequantized"])
+            np.testing.assert_allclose(block.level_shifted, stages["reconstructed"], atol=1e-9)
+            self.assertEqual(block.pairs, tuple(map(tuple, stages["runs"])))
+            self.assertEqual(block.dc, stages["dc"])
+        decoded = image_codec.decode_image(self.image.frame_bytes)
+        np.testing.assert_array_equal(trace.rgb, decoded.rgb[8:16, 8:16])
+
+    def test_damaged_payload_still_reports_the_first_blocks(self):
+        damaged = self.image.payload_bits[:-6]
+        trace = image_codec.decode_grid_trace(damaged, self.image.metadata, 0, 0)
+        self.assertEqual(trace.damaged_blocks, 1)
+        self.assertIsNotNone(trace.note)
+
+    def test_rejects_a_block_outside_the_grid(self):
+        with self.assertRaises(ValueError):
+            image_codec.decode_grid_trace(self.image.payload_bits, self.image.metadata, 5, 0)
+
+
+class TextEncodingTraceTests(unittest.TestCase):
+    def test_encoded_text_matches_its_tree(self):
+        text = "information theory shows how a message survives"
+        encoding = encode_text(text, "shannon-fano")
+        tree = shannon_fano_tree(encoding.statistics.frequencies)
+        from_steps = tree.codewords()
+        self.assertEqual(from_steps, encoding.codebook)
+        huffman = encode_text(text, "huffman")
+        self.assertEqual(codebook_from_tree(build_huffman_tree(huffman.statistics.frequencies)),
+                         huffman.codebook)

@@ -3,6 +3,11 @@
 Positions are one-based in transmission order: p1, p2, d1, p4, d2, d3, d4.
 A nonzero syndrome causes an attempted flip. Multiple errors can cause a
 wrong flip or a zero syndrome, so these diagnostics do not establish success.
+
+The course (lecture 9) draws the code as three overlapping circles, one per
+parity check. ``CIRCLE_POSITIONS`` holds the seven transmitted positions that
+belong to each circle, and ``REGIONS`` maps every region of that drawing to the
+position that sits in it, so the dashboard can show the same picture.
 """
 
 from dataclasses import dataclass
@@ -55,6 +60,49 @@ class HammingDecoding:
     indicated_block_count: int
 
 
+CIRCLES: tuple[str, ...] = ("red", "green", "blue")
+
+# The three parity groups of the transmitted word, as circles of the drawing.
+CIRCLE_POSITIONS: dict[str, tuple[int, int, int, int]] = {
+    "red": (1, 3, 5, 7),
+    "green": (2, 3, 6, 7),
+    "blue": (4, 5, 6, 7),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class Region:
+    """One region of the three-circle drawing and the bit that sits in it."""
+
+    key: str
+    circles: tuple[str, ...]
+    position: int
+    label: str
+    role: str
+
+    @property
+    def is_parity(self) -> bool:
+        """Whether the bit in this region is a parity bit added by the encoder."""
+        return self.role == "parity"
+
+
+# Ordered by transmitted position, which is also the order the bits are sent.
+REGIONS: tuple[Region, ...] = (
+    Region("red", ("red",), 1, "p1", "parity"),
+    Region("green", ("green",), 2, "p2", "parity"),
+    Region("red-green", ("red", "green"), 3, "d1", "data"),
+    Region("blue", ("blue",), 4, "p4", "parity"),
+    Region("red-blue", ("red", "blue"), 5, "d2", "data"),
+    Region("green-blue", ("green", "blue"), 6, "d3", "data"),
+    Region("red-green-blue", ("red", "green", "blue"), 7, "d4", "data"),
+)
+REGION_BY_KEY: dict[str, Region] = {region.key: region for region in REGIONS}
+REGION_BY_POSITION: dict[int, Region] = {region.position: region for region in REGIONS}
+_REGION_BY_CIRCLES: dict[frozenset[str], Region] = {
+    frozenset(region.circles): region for region in REGIONS
+}
+
+
 def _validate_bits(bits: str) -> None:
     if not isinstance(bits, str) or set(bits) - {"0", "1"}:
         raise HammingInputError("Bits must be a string containing only 0 and 1.")
@@ -74,6 +122,63 @@ def encode_block(data_bits: str) -> str:
     if len(data_bits) != 4:
         raise HammingInputError("A data block must contain exactly 4 bits.")
     return _encode_block(data_bits)
+
+
+def circle_parity(codeword: str, circle: str) -> int:
+    """Return the parity (0 even, 1 odd) of the bits inside one circle."""
+    _validate_received_block(codeword)
+    if circle not in CIRCLE_POSITIONS:
+        raise ValueError(f"Unknown circle: {circle!r}.")
+    total = 0
+    for position in CIRCLE_POSITIONS[circle]:
+        total ^= int(codeword[position - 1])
+    return total
+
+
+def block_regions(codeword: str) -> dict[str, int]:
+    """Return the bit in every region of the three-circle drawing."""
+    _validate_received_block(codeword)
+    return {region.key: int(codeword[region.position - 1]) for region in REGIONS}
+
+
+@dataclass(frozen=True, slots=True)
+class BlockLayout:
+    """A seven-bit word placed in the three circles, as lecture 9 draws it."""
+
+    codeword: str
+    values: dict[str, int]
+    parities: dict[str, int]
+
+    @property
+    def odd_circles(self) -> tuple[str, ...]:
+        """Circles whose bits do not have even parity, in drawing order."""
+        return tuple(circle for circle in CIRCLES if self.parities[circle])
+
+    @property
+    def flagged_region(self) -> Region | None:
+        """The region the odd circles point at, or None when all three are even."""
+        odd = self.odd_circles
+        if not odd:
+            return None
+        return _REGION_BY_CIRCLES[frozenset(odd)]
+
+    @property
+    def parity_bits(self) -> dict[str, int]:
+        """The parity bit the encoder added for each circle."""
+        return {circle: self.values[REGION_BY_POSITION[CIRCLE_POSITIONS[circle][0]].key]
+                for circle in CIRCLES}
+
+
+def block_layout(codeword: str) -> BlockLayout:
+    """Place a seven-bit word in the three circles and report each circle's parity."""
+    _validate_received_block(codeword)
+    return BlockLayout(codeword, block_regions(codeword),
+                       {circle: circle_parity(codeword, circle) for circle in CIRCLES})
+
+
+def locate_region(received_block: str) -> Region | None:
+    """Return the single region the odd circles point at, or None when none is odd."""
+    return block_layout(received_block).flagged_region
 
 
 def _syndrome(received_block: str) -> int:

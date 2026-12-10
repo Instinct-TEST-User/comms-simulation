@@ -105,6 +105,62 @@ def _read_block(symbols):
     return block
 
 
+@dataclass(frozen=True, slots=True)
+class BlockTrace:
+    """Every forward stage of one 8x8 block, in the order the standard runs them."""
+
+    component: int
+    row: int
+    column: int
+    raw: np.ndarray
+    shifted: np.ndarray
+    dct: np.ndarray
+    table: np.ndarray
+    quantized: np.ndarray
+    zigzag: tuple[int, ...]
+    dc: int
+    previous_dc: int
+    dc_difference: int
+    runs: tuple[tuple[int, int], ...]
+    words: tuple[str, ...]
+    bits: str
+
+
+@dataclass(frozen=True, slots=True)
+class DecodedBlockTrace:
+    """Every inverse stage of one block, from received symbols to pixel values."""
+
+    component: int
+    row: int
+    column: int
+    pairs: tuple[tuple[int, int], ...]
+    zigzag: tuple[int, ...]
+    dc_difference: int
+    previous_dc: int
+    dc: int
+    quantized: np.ndarray
+    dequantized: np.ndarray
+    inverse_dct: np.ndarray
+    level_shifted: np.ndarray
+
+
+@dataclass(frozen=True, slots=True)
+class DecodedGridTrace:
+    """The three component blocks at one grid position, plus the RGB they make."""
+
+    row: int
+    column: int
+    blocks: tuple[DecodedBlockTrace, ...]
+    rgb: np.ndarray
+    decoded_blocks: int
+    damaged_blocks: int
+    note: str | None
+
+    def block(self, component: int) -> DecodedBlockTrace:
+        """Return the trace of one component at this grid position."""
+        return self.blocks[component]
+
+
 @dataclass
 class EncodedImage:
     """Source data and diagnostics. Block indices are zero-based raster indices."""
@@ -119,21 +175,57 @@ class EncodedImage:
     def level_shifted_channels(self):
         return self.channels - 128
 
-    def inspect_block(self, component, row, column):
+    def quantized_block(self, component, row, column):
+        """Return the quantized coefficients of one block."""
+        return self.inspect_block(component, row, column)["quantized"]
+
+    def _table(self, component):
+        return np.array(self.metadata["quantization_tables"][int(component != 0)])
+
+    def previous_dc(self, component, row, column):
+        """DC of the block before this one in transmission order, 0 for the first."""
+        height, width = self.channels.shape[:2]
+        columns = (width + 7) // 8
+        if column == 0 and row == 0:
+            return 0
+        if column == 0:
+            return int(self.quantized_block(component, row - 1, columns - 1)[0, 0])
+        return int(self.quantized_block(component, row, column - 1)[0, 0])
+
+    def inspect_block(self, component, row, column) -> dict:
         """Return forward and inverse stages for one block on demand."""
         height, width = self.channels.shape[:2]
         if not (0 <= component < 3 and 0 <= row < (height+7)//8 and 0 <= column < (width+7)//8):
             raise ValueError("Block coordinates outside image.")
         plane = self.channels[row*8:row*8+8, column*8:column*8+8, component]
-        block = np.pad(plane, ((0, 8-plane.shape[0]), (0, 8-plane.shape[1])), mode="edge") - 128
-        table = np.array(self.metadata["quantization_tables"][int(component != 0)])
+        raw = np.pad(plane, ((0, 8-plane.shape[0]), (0, 8-plane.shape[1])), mode="edge")
+        block = raw - 128
+        table = self._table(component)
         transformed = dct(block)
         q = quantize(transformed, table)
         runs = list(_runs(q))
         restored = dequantize(q, table)
-        return dict(shifted=block, dct=transformed, table=table, quantized=q,
+        dc = int(q[0, 0])
+        previous = self.previous_dc(component, row, column)
+        return dict(raw=raw, shifted=block, dct=transformed, table=table, quantized=q,
                     zigzag=q[_Z], runs=runs, words=[self.codebook[r] for r in runs],
-                    dequantized=restored, reconstructed=idct(restored) + 128)
+                    dequantized=restored, reconstructed=idct(restored) + 128,
+                    dc=dc, previous_dc=previous, dc_difference=dc - previous,
+                    bits="".join(self.codebook[r] for r in runs))
+
+    def block_trace(self, component, row, column) -> BlockTrace:
+        """Return the forward stages of one block as a typed trace."""
+        stages = self.inspect_block(component, row, column)
+        return BlockTrace(
+            component=component, row=row, column=column,
+            raw=stages["raw"], shifted=stages["shifted"], dct=stages["dct"],
+            table=stages["table"], quantized=stages["quantized"],
+            zigzag=tuple(int(value) for value in stages["zigzag"]),
+            dc=stages["dc"], previous_dc=stages["previous_dc"],
+            dc_difference=stages["dc_difference"],
+            runs=tuple((int(count), int(value)) for count, value in stages["runs"]),
+            words=tuple(stages["words"]), bits=stages["bits"],
+        )
 
     @property
     def statistics(self):
@@ -228,6 +320,91 @@ def _decode_image_frame(frame: SourceFrame) -> DecodedImage:
     if next(symbols, None) is not None:
         raise ImageDecodeError("Trailing runs after final image block.")
     return DecodedImage(ycbcr_to_rgb(channels), tuple(first))
+
+
+def _read_block_with_pairs(symbols):
+    """Expand one block's runs and also return the symbols that made it."""
+    values = []
+    pairs = []
+    while len(values) < 64:
+        pair = next(symbols, None)
+        if pair is None:
+            raise ImageDecodeError("Truncated image block.")
+        count, value = pair
+        if len(values) + count > 64:
+            raise ImageDecodeError("Run exceeds image block boundary.")
+        if values and values[-1] == value:
+            raise ImageDecodeError("Adjacent equal runs in an image block.")
+        values.extend([value] * count)
+        pairs.append((count, value))
+    block = np.empty((8, 8), dtype=np.int16)
+    block[_Z] = values
+    return tuple(pairs), block
+
+
+def decode_grid_trace(payload_bits: str, metadata: dict, row: int, column: int,
+                      *, max_image_pixels=DEFAULT_MAX_IMAGE_PIXELS,
+                      max_frame_bytes=DEFAULT_MAX_FRAME_BYTES) -> DecodedGridTrace:
+    """Replay the decoder on a received payload, keeping every stage for one block.
+
+    The payload is walked in transmission order because a block's position in
+    the stream is what tells the decoder which block it is reading.
+    """
+    if not isinstance(payload_bits, str) or set(payload_bits) - {"0", "1"}:
+        raise ImageDecodeError("Payload must be a binary string.")
+    height, width = metadata["height"], metadata["width"]
+    if type(max_image_pixels) is not int or height * width > max_image_pixels:
+        raise ImageDecodeError("Image exceeds the pixel limit.")
+    block_rows, block_columns = (height + 7) // 8, (width + 7) // 8
+    if not (0 <= row < block_rows and 0 <= column < block_columns):
+        raise ImageDecodeError("Block coordinates outside image.")
+    tables = np.array(metadata["quantization_tables"])
+    entries = metadata["codebook"]
+    codebook = {tuple(pair): word for pair, word in entries}
+    max_runs = 3 * block_rows * block_columns * 64
+    if len(payload_bits) > max_runs * max(len(word) for _, word in entries):
+        raise ImageDecodeError("Image payload exceeds the maximum run count for its dimensions.")
+
+    symbols = iter_decode_prefix(payload_bits, codebook, max_decoded_symbols=max_runs)
+    previous = [0, 0, 0]
+    traces: list[DecodedBlockTrace | None] = [None, None, None]
+    decoded = damaged = 0
+    note = None
+    for component in range(3):
+        table = tables[int(component != 0)]
+        for y in range(0, height, 8):
+            for x in range(0, width, 8):
+                try:
+                    pairs, q = _read_block_with_pairs(symbols)
+                except (ImageDecodeError, PrefixDecodeError):
+                    damaged = 1
+                    note = ("The received payload stopped decoding part-way through, so the "
+                            "blocks after this point were never read.")
+                    break
+                decoded += 1
+                dc = int(q[0, 0])
+                if y // 8 == row and x // 8 == column:
+                    restored = dequantize(q, table)
+                    traces[component] = DecodedBlockTrace(
+                        component=component, row=row, column=column, pairs=pairs,
+                        zigzag=tuple(int(value) for value in q[_Z]),
+                        dc_difference=dc - previous[component],
+                        previous_dc=previous[component], dc=dc, quantized=q,
+                        dequantized=restored, inverse_dct=idct(restored),
+                        level_shifted=idct(restored) + 128,
+                    )
+                previous[component] = dc
+            if damaged:
+                break
+        if damaged:
+            break
+
+    found = [trace for trace in traces if trace is not None]
+    if len(found) < 3:
+        raise ImageDecodeError("The received payload did not reach all three components of this block.")
+    rgb = ycbcr_to_rgb(np.stack([trace.level_shifted for trace in found], axis=-1))
+    return DecodedGridTrace(row=row, column=column, blocks=tuple(found), rgb=rgb,
+                            decoded_blocks=decoded, damaged_blocks=damaged, note=note)
 
 
 def decode_image_frame_lenient(frame: SourceFrame) -> tuple[np.ndarray, str | None]:
