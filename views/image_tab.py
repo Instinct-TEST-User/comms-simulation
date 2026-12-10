@@ -197,11 +197,21 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
         corrected = hamming.data_bits if hamming is not None else source.payload_bits
         st.caption("Every step below runs on the received payload after Hamming correction, for "
                    f"block {chosen}.")
+        fallback = False
         try:
             decoded = decode_grid_trace(corrected, source.metadata, row, column)
-        except ValueError as error:
-            st.caption(f"The received payload could not be decoded at this block: {error}")
-        else:
+        except ValueError:
+            try:
+                decoded = decode_grid_trace(source.payload_bits, source.metadata, row, column)
+            except ValueError as error:
+                st.caption(f"The payload could not be decoded at this block: {error}")
+                decoded = None
+            else:
+                fallback = True
+        if decoded is not None:
+            if fallback:
+                st.caption("The received payload does not decode at this block, so the steps below "
+                           "run on the payload as sent, to show each stage of the receiver.")
             if decoded.damaged_blocks:
                 st.caption(decoded.note or "The payload did not decode completely.")
             luma = decoded.block(0)
