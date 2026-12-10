@@ -32,6 +32,23 @@ def number(value, places: int = 4) -> str:
     return text
 
 
+TEXT_PREVIEW = 4096
+
+
+def text_output(value: str, *, name: str, reference: str | None = None) -> None:
+    """Show a recovered text, with the whole of it downloadable past the preview.
+
+    Same behaviour as version 1.1: the panel shows the first 4,096 characters,
+    says so, and offers the full text as a plain UTF-8 download.
+    """
+    st.html(H.text_panel(value, reference=reference, limit=TEXT_PREVIEW))
+    if len(value) > TEXT_PREVIEW:
+        st.caption(f"Showing the first {TEXT_PREVIEW:,} characters.")
+        st.download_button("Download full text", value.encode("utf-8"),
+                           file_name=f"{name}.txt", mime="text/plain",
+                           key=f"download_{name}", on_click="ignore")
+
+
 def metric_row(items) -> None:
     """A row of equal-width metric cards."""
     for column, (label, value) in zip(st.columns(len(items)), items):
@@ -341,7 +358,8 @@ def reconstruction_section(original, result, *, is_image: bool) -> None:
                 elif value == "":
                     st.caption("Empty text")
                 else:
-                    st.html(H.text_panel(value, reference=original if index == 0 else None))
+                    text_output(value, name=("original", "direct", "corrected")[index],
+                                reference=original if index == 0 else None)
 
 
 def deferred_section(result, *, key_prefix: str) -> None:

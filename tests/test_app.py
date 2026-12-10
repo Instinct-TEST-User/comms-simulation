@@ -137,6 +137,18 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(result.coded.reception.output, message)
         self.assertFalse(self.dashboard.exception)
 
+    def test_long_output_offers_the_whole_text_as_a_download(self):
+        message = "".join(f"line {index} of a message long enough to be cut short\n"
+                          for index in range(200))
+        self.assertGreater(len(message), 4096)
+        self.dashboard.text_area[0].set_value(message)
+        self._zero_noise()
+        self._submit()
+        captions = " ".join(caption.value for caption in self.dashboard.caption)
+        self.assertIn("Showing the first 4,096 characters.", captions)
+        downloads = self.dashboard.get("download_button")
+        self.assertEqual([button.label for button in downloads], ["Download full text"] * 3)
+
     def test_utf8_upload_flows_through_pipeline_without_normalizing(self):
         self._choose_mode("UTF-8 file")
         message = "\r\n  مرحبا 😀\r\n "
