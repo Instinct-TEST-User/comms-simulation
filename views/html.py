@@ -336,6 +336,9 @@ REGION_NAMES = {
 CIRCLE_LABELS = {"red": (-104.0, -104.0), "green": (104.0, -104.0), "blue": (0.0, 178.0)}
 
 
+OX, OY = 196.0, 152.0
+
+
 def hamming_venn_html(layout, *, title: str | None = None) -> str:
     """Draw the three overlapping circles with the seven bit values inside."""
     flagged = layout.flagged_region
@@ -344,11 +347,11 @@ def hamming_venn_html(layout, *, title: str | None = None) -> str:
         x, y = CENTRES[circle]
         state = "odd" if layout.parities[circle] else "even"
         parts.append(
-            f'<span class="circle {circle} {state}" style="left:{x - RADIUS}px;top:{y - RADIUS}px;'
-            f'width:{2 * RADIUS}px;height:{2 * RADIUS}px"></span>')
+            f'<span class="circle {circle} {state}" style="left:{x + OX - RADIUS}px;'
+            f'top:{y + OY - RADIUS}px;width:{2 * RADIUS}px;height:{2 * RADIUS}px"></span>')
     if flagged is not None:
         x, y = VALUE_POINTS[flagged.key]
-        parts.append(f'<span class="flag" style="left:{x - 26}px;top:{y - 26}px"></span>')
+        parts.append(f'<span class="flag" style="left:{x + OX - 26}px;top:{y + OY - 26}px"></span>')
     for region in layout.values:
         x, y = VALUE_POINTS[region]
         role = "parity" if region in ("red", "green", "blue") else "data"
@@ -356,10 +359,11 @@ def hamming_venn_html(layout, *, title: str | None = None) -> str:
                  "red-green": "d1", "red-blue": "d2",
                  "green-blue": "d3", "red-green-blue": "d4"}[region]
         parts.append(
-            f'<span class="value {role}" style="left:{x}px;top:{y}px">'
+            f'<span class="value {role}" style="left:{x + OX}px;top:{y + OY}px">'
             f'{layout.values[region]}<em>{label}</em></span>')
     for circle, (x, y) in CIRCLE_LABELS.items():
-        parts.append(f'<span class="cname {circle}" style="left:{x}px;top:{y}px">{circle}</span>')
+        parts.append(f'<span class="cname {circle}" style="left:{x + OX}px;'
+                     f'top:{y + OY}px">{circle}</span>')
 
     legend = " · ".join(
         f'<span class="{circle}">{circle}: parity {"ERROR" if layout.parities[circle] else "OK"}</span>'

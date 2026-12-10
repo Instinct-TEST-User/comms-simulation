@@ -8,9 +8,7 @@ from math import isinf
 import numpy as np
 import streamlit as st
 
-from infotheory.hamming import (
-    CIRCLES, REGIONS, block_layout, decode_bits, encode_bits, encode_block,
-)
+from infotheory.hamming import block_layout, decode_block, encode_bits, encode_block
 from views import html as H
 
 
@@ -59,7 +57,8 @@ def hamming_encode_section(bits: str, *, key_prefix: str, label: str = "source b
         parity = layout.parity_bits
         rows.append([
             str(index + 1), (f'<span class="mono">{data}</span>', "code"),
-            (f'<span class="mono">{parity["red"]}{parity["green"]}{parity["blue"]}</span>', "code"),
+            (f'<span class="mono">{parity["red"]} {parity["green"]} {parity["blue"]}</span>',
+             "code"),
             (f'<span class="mono">{codeword}</span>', "code"),
             ("even", "ok"), ("even", "ok"), ("even", "ok"),
         ])
@@ -144,10 +143,9 @@ def _block_rows(transmitted: str, received: str, *, wanted: int = 10):
         sent = transmitted[7 * index:7 * index + 7]
         got = received[7 * index:7 * index + 7]
         layout = block_layout(got)
-        flagged = layout.flagged_region
         if not layout.odd_circles:
             continue
-        rows.append([index, sent, got, layout, flagged])
+        rows.append([index, sent, got, layout, layout.flagged_region, decode_block(got)])
         shown += 1
         if shown >= wanted:
             break
@@ -169,7 +167,7 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
         "otherwise the set of odd circles names the region, and the bit in that region is "
         "flipped. A (7,4) code corrects one error per block.")
     metric_row((
-        ("Data errors before correction", f"{correction.data_errors_before:,}"),
+        ("Data errors before", f"{correction.data_errors_before:,}"),
         ("Corrected data bits", f"{correction.corrected_data_bits:,}"),
         ("Remaining data errors", f"{correction.remaining_data_errors:,}"),
         ("New data errors", f"{correction.newly_introduced_data_errors:,}"),
@@ -181,7 +179,7 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
         st.caption("Every circle in every block came out even, so the receiver saw no error.")
     else:
         table = []
-        for index, sent, got, layout, flagged in rows:
+        for index, sent, got, layout, flagged, decoded in rows:
             table.append([
                 str(index + 1),
                 (f'<span class="mono">{got}</span>', "code"),
@@ -192,10 +190,9 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
                 ("ERROR" if layout.parities["blue"] else "OK",
                  "bad" if layout.parities["blue"] else "ok"),
                 flagged.key.replace("-", " + ") if flagged else "none",
-                (f'<span class="mono">{layout.codeword}</span>', "code"),
-                (f'<span class="mono">{layout.codeword[2] + layout.codeword[4:]}'
-                 f'</span>', "code"),
-                ("yes", "ok") if layout.codeword == sent else ("no", "bad"),
+                (f'<span class="mono">{decoded.corrected_codeword}</span>', "code"),
+                (f'<span class="mono">{decoded.data_bits}</span>', "code"),
+                ("yes", "ok") if decoded.corrected_codeword == sent else ("no", "bad"),
             ])
         st.html(H.data_table(
             ["Block", "Received", "Red", "Green", "Blue", "Region flagged",

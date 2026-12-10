@@ -101,7 +101,7 @@ def set_text(page: Page, value: str) -> None:
 
 
 def click_run(page: Page, which: int = 0) -> None:
-    page.get_by_role("button", name="Run transmission").nth(which).click()
+    page.locator("[data-testid='stForm']").nth(which).locator("button").first.click()
     settle(page, timeout=180)
 
 
@@ -132,7 +132,9 @@ def scenario_image(page: Page) -> None:
     page.get_by_role("tab", name="Image").click()
     settle(page)
     shot(page, "image-00-input")
-    page.locator("input[type='file']").first.set_input_files(str(SAMPLE))
+    uploader = page.locator("input[type='file']").first
+    uploader.set_input_files(str(SAMPLE))
+    page.wait_for_timeout(4000)
     settle(page)
     click_run(page, 1)
     shot_sections(page, IMAGE_SECTIONS, "image")
@@ -142,7 +144,9 @@ def scenario_zoom(page: Page) -> None:
     open_page(page)
     page.get_by_role("tab", name="Image").click()
     settle(page)
-    page.locator("input[type='file']").first.set_input_files(str(SAMPLE))
+    uploader = page.locator("input[type='file']").first
+    uploader.set_input_files(str(SAMPLE))
+    page.wait_for_timeout(4000)
     settle(page)
     click_run(page, 1)
     first = page.locator(".zoomwrap input").first
