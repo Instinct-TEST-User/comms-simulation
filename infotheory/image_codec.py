@@ -216,6 +216,21 @@ class EncodedImage:
             return int(self.quantized_block(component, row - 1, columns - 1)[0, 0])
         return int(self.quantized_block(component, row, column - 1)[0, 0])
 
+    def quantized_blocks(self, component):
+        """Yield the quantised 8x8 blocks of one component in transmission order.
+
+        The transform runs a strip of blocks at a time, so a whole image can be
+        walked without holding every coefficient matrix in memory. The order is
+        the order the payload uses: one row of blocks after another.
+        """
+        height, width = self.channels.shape[:2]
+        table = self._table(component)
+        for y in range(0, height, 8):
+            strip = self.channels[y:y+8, :, component]
+            strip = np.pad(strip, ((0, 8-len(strip)), (0, -width % 8)), mode="edge")
+            blocks = strip.reshape(8, -1, 8).transpose(1, 0, 2)
+            yield from quantize(dct(blocks - 128), table)
+
     def inspect_block(self, component, row, column) -> dict:
         """Return forward and inverse stages for one block on demand."""
         height, width = self.channels.shape[:2]

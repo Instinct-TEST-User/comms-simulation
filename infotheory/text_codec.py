@@ -70,8 +70,25 @@ def symbol_probabilities(frequencies: Mapping[str, int]) -> dict[str, float]:
 
 
 @dataclass(frozen=True, slots=True)
-class SplitGroup:
-    """One subgroup at one level of the Shannon-Fano tree.
+class MergeStep:
+    """One merge of the Shannon-Fano construction.
+
+    The two nodes with the smallest totals are joined, and the merged node
+    carries their sum. The first node listed is the one that keeps the upper
+    row, which is the row the code gives the 0 branch to.
+    """
+
+    number: int
+    first_symbols: tuple[str, ...]
+    second_symbols: tuple[str, ...]
+    first_weight: int
+    second_weight: int
+    total: int
+
+
+@dataclass(frozen=True, slots=True)
+class StepGroup:
+    """Rows of the coding table that share one bit at one level.
 
     ``start`` and ``end`` index the frequency-ordered symbol list, so the
     dashboard can draw the group as a box around those rows.
@@ -85,76 +102,112 @@ class SplitGroup:
 
 @dataclass(frozen=True, slots=True)
 class ShannonFanoTree:
-    """The ordered symbols and every split the code builder made."""
+    """The ordered symbols, the merge history, and the code the merges produced."""
 
     symbols: tuple[str, ...]
-    groups: tuple[SplitGroup, ...]
+    merges: tuple[MergeStep, ...]
+    codes: dict[str, str]
 
     @property
     def level_count(self) -> int:
         """Number of coding-step columns the table needs."""
-        return max((group.level for group in self.groups), default=0)
+        return max((len(word) for word in self.codes.values()), default=0)
 
     def steps(self, index: int) -> tuple[str, ...]:
         """Bits given to one symbol at each level, blank once it is resolved."""
-        steps = []
-        for level in range(1, self.level_count + 1):
-            bit = ""
-            for group in self.groups:
-                if group.level == level and group.start <= index < group.end:
-                    bit = group.bit
-                    if group.end - group.start == 1:
-                        steps.append(bit)
-                        return tuple(steps)
-                    break
-            if not bit:
-                break
-            steps.append(bit)
-        return tuple(steps)
+        return tuple(self.codes[self.symbols[index]])
 
     def word(self, index: int) -> str:
         """Codeword of one symbol, with the single-symbol case written as 0."""
-        return "".join(self.steps(index)) or "0"
+        return self.codes[self.symbols[index]]
 
     def codewords(self) -> dict[str, str]:
-        """Every symbol's codeword, read off the coding steps."""
-        return {symbol: self.word(index) for index, symbol in enumerate(self.symbols)}
+        """Every symbol's codeword."""
+        return dict(self.codes)
 
-    def groups_at(self, level: int) -> tuple[SplitGroup, ...]:
-        """Every subgroup at one level, in symbol order."""
+    @property
+    def groups(self) -> tuple[StepGroup, ...]:
+        """Every run of rows that shares one bit at one level.
+
+        A row whose codeword is shorter than the level is already resolved and
+        ends the run, so a box never spans rows that do not share the bit.
+        """
+        groups = []
+        for level in range(1, self.level_count + 1):
+            start = None
+            bit = ""
+            for index, symbol in enumerate(self.symbols):
+                word = self.codes[symbol]
+                current = word[level - 1] if len(word) >= level else None
+                if start is not None and current == bit:
+                    continue
+                if start is not None:
+                    groups.append(StepGroup(level, start, index, bit))
+                    start = None
+                if current is not None:
+                    start, bit = index, current
+            if start is not None:
+                groups.append(StepGroup(level, start, len(self.symbols), bit))
+        return tuple(groups)
+
+    def groups_at(self, level: int) -> tuple[StepGroup, ...]:
+        """Every group at one level, in symbol order."""
         return tuple(group for group in self.groups if group.level == level)
 
 
-def _best_split(cumulative: list[int], start: int, end: int) -> int:
-    """Return the split index whose subgroup totals are closest together."""
-    # Cumulative counts increase, so only the split found by bisect_left and
-    # its predecessor can be closest to the midpoint. Candidates are in
-    # boundary order, so min keeps the earlier split on a tie.
-    twice_midpoint = cumulative[start] + cumulative[end]
-    crossing = bisect_left(cumulative, (twice_midpoint + 1) // 2, start + 1, end)
-    candidates = range(max(start + 1, crossing - 1), min(end - 1, crossing) + 1)
-    return min(candidates, key=lambda index: abs(2 * cumulative[index] - twice_midpoint))
+def _merge_nodes(frequencies: Mapping[str, int]):
+    """Sort by decreasing frequency, then join the two smallest nodes.
+
+    This is the method the written solutions use: the symbols are written in
+    one column from the most to the least frequent, the two smallest totals are
+    joined, and the merged total is written as a new row at the bottom of the
+    column. On a tie the row that comes first keeps its place, which is what
+    decides both which two nodes are picked and which of them takes the 0
+    branch. The merged row is appended, so a tie against it goes to the
+    original rows above it.
+    """
+    symbols = sorted(frequencies, key=lambda symbol: (-frequencies[symbol], symbol))
+    nodes = [{"weight": frequencies[symbol], "symbols": (symbol,), "zero": None, "one": None}
+             for symbol in symbols]
+    merges = []
+    while len(nodes) > 1:
+        smallest = sorted(range(len(nodes)), key=lambda index: (nodes[index]["weight"], index))
+        first, second = sorted(smallest[:2])
+        upper, lower = nodes[first], nodes[second]
+        merged = {"weight": upper["weight"] + lower["weight"],
+                  "symbols": upper["symbols"] + lower["symbols"],
+                  "zero": upper, "one": lower}
+        merges.append(MergeStep(len(merges) + 1, upper["symbols"], lower["symbols"],
+                                upper["weight"], lower["weight"], merged["weight"]))
+        nodes = [node for index, node in enumerate(nodes) if index not in (first, second)]
+        nodes.append(merged)
+    return tuple(symbols), tuple(merges), (nodes[0] if nodes else None)
+
+
+def _codes_from_root(root) -> dict[str, str]:
+    """Read every codeword off the merged tree: 0 for the upper child, 1 for the lower."""
+    if root is None:
+        return {}
+    if root["zero"] is None:
+        return {root["symbols"][0]: "0"}
+    codes = {}
+    pending = [(root, "")]
+    while pending:
+        node, word = pending.pop()
+        if node["zero"] is None:
+            codes[node["symbols"][0]] = word
+            continue
+        pending.append((node["one"], word + "1"))
+        pending.append((node["zero"], word + "0"))
+    return codes
 
 
 def shannon_fano_tree(frequencies: Mapping[str, int]) -> ShannonFanoTree:
-    """Return the ordered symbols and every split of the Shannon-Fano code."""
+    """Return the ordered symbols, every merge, and the resulting code."""
     if any(type(count) is not int or count <= 0 for count in frequencies.values()):
         raise ValueError("Frequencies must be positive integers.")
-    symbols = sorted(frequencies, key=lambda symbol: (-frequencies[symbol], symbol))
-    cumulative = list(accumulate((frequencies[symbol] for symbol in symbols), initial=0))
-    groups = []
-    pending = [(0, len(symbols), 0)]
-    while pending:
-        start, end, level = pending.pop()
-        if end - start <= 1:
-            continue
-        split = _best_split(cumulative, start, end)
-        groups.append(SplitGroup(level + 1, start, split, "0"))
-        groups.append(SplitGroup(level + 1, split, end, "1"))
-        pending.append((split, end, level + 1))
-        pending.append((start, split, level + 1))
-    groups.sort(key=lambda group: (group.level, group.start))
-    return ShannonFanoTree(tuple(symbols), tuple(groups))
+    symbols, merges, root = _merge_nodes(frequencies)
+    return ShannonFanoTree(symbols, merges, _codes_from_root(root))
 
 
 def self_information(probability: float) -> float | None:
@@ -165,25 +218,8 @@ def self_information(probability: float) -> float | None:
 
 
 def build_shannon_fano_codebook(frequencies: Mapping[str, int]) -> dict[str, str]:
-    """Split frequency-sorted symbols at the earliest best cumulative boundary."""
-    if any(type(count) is not int or count <= 0 for count in frequencies.values()):
-        raise ValueError("Frequencies must be positive integers.")
-    if not frequencies:
-        return {}
-
-    symbols = sorted(frequencies, key=lambda symbol: (-frequencies[symbol], symbol))
-    cumulative = list(accumulate((frequencies[symbol] for symbol in symbols), initial=0))
-    codebook = {}
-    pending = [(0, len(symbols), "")]
-    while pending:
-        start, end, word = pending.pop()
-        if end - start == 1:
-            codebook[symbols[start]] = word or "0"
-            continue
-        split = _best_split(cumulative, start, end)
-        pending.append((split, end, word + "1"))
-        pending.append((start, split, word + "0"))
-    return codebook
+    """Build the code by merging the two smallest totals until one node is left."""
+    return dict(shannon_fano_tree(frequencies).codes)
 
 
 def _calculate_statistics(

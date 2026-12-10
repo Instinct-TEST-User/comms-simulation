@@ -339,14 +339,23 @@ REGION_NAMES = {
     "red-green": "red + green", "red-blue": "red + blue",
     "green-blue": "green + blue", "red-green-blue": "all three",
 }
-CIRCLE_LABELS = {"red": (-104.0, -104.0), "green": (104.0, -104.0), "blue": (0.0, 178.0)}
+# The three names sit clear of the circles, so no label covers a bit value.
+CIRCLE_LABELS = {"red": (-122.0, -152.0), "green": (122.0, -152.0), "blue": (0.0, 196.0)}
+OVERALL_POINT = (150.0, 128.0)
+
+OX, OY = 196.0, 158.0
 
 
-OX, OY = 196.0, 152.0
+def hamming_venn_html(layout, *, title: str | None = None, flipped: int | None = None,
+                      overall: int | None = None) -> str:
+    """Draw the three overlapping circles with the seven bit values inside.
 
+    ``flipped`` is the one-based position the receiver changed; that bit is
+    drawn in red. ``overall`` is the eighth bit of the extended code, drawn
+    beside the circles because it covers the whole word.
+    """
+    from infotheory.hamming import REGION_BY_KEY
 
-def hamming_venn_html(layout, *, title: str | None = None) -> str:
-    """Draw the three overlapping circles with the seven bit values inside."""
     flagged = layout.flagged_region
     parts = []
     for circle in ("red", "green", "blue"):
@@ -364,12 +373,21 @@ def hamming_venn_html(layout, *, title: str | None = None) -> str:
         label = {"red": "p1", "green": "p2", "blue": "p4",
                  "red-green": "d1", "red-blue": "d2",
                  "green-blue": "d3", "red-green-blue": "d4"}[region]
+        wrong = " wrong" if flipped == REGION_BY_KEY[region].position else ""
         parts.append(
-            f'<span class="value {role}" style="left:{x + OX}px;top:{y + OY}px">'
+            f'<span class="value {role}{wrong}" style="left:{x + OX}px;top:{y + OY}px">'
             f'{layout.values[region]}<em>{label}</em></span>')
     for circle, (x, y) in CIRCLE_LABELS.items():
         parts.append(f'<span class="cname {circle}" style="left:{x + OX}px;'
                      f'top:{y + OY}px">{circle}</span>')
+    if overall is not None:
+        x, y = OVERALL_POINT
+        wrong = " wrong" if flipped == 8 else ""
+        parts.append(
+            f'<span class="value parity{wrong}" style="left:{x + OX}px;top:{y + OY}px">'
+            f'{overall}<em>p8</em></span>')
+        parts.append(f'<span class="cname" style="left:{x + OX}px;top:{y + OY + 40}px">'
+                     f'total parity</span>')
 
     legend = " · ".join(
         f'<span class="{circle}">{circle}: parity {"ERROR" if layout.parities[circle] else "OK"}</span>'
@@ -377,7 +395,7 @@ def hamming_venn_html(layout, *, title: str | None = None) -> str:
     heading = f'<p class="gridtitle">{escape(title)}</p>' if title else ""
     verdict = ("no circle is odd, so the receiver reads no error"
                if flagged is None
-               else f"error must be in the bit shared by {REGION_NAMES[flagged.key]}")
+               else f"the odd circles name the bit shared by {REGION_NAMES[flagged.key]}")
     return (heading
             + f'<div class="vennwrap"><div class="venn">{"".join(parts)}</div>'
             + f'<div class="vennside"><p class="verdict">{escape(verdict)}</p>'
@@ -453,3 +471,64 @@ def data_table(headers, rows, *, table_class: str = "freq", align=None) -> str:
         body.append("<tr>" + "".join(cells) + "</tr>")
     return (f'<table class="{table_class}"><thead><tr>{head}</tr></thead><tbody>'
             + "".join(body) + "</tbody></table>")
+
+
+# --------------------------------------------------------------------------- #
+# Shannon-Fano merges and the decoder's code table
+# --------------------------------------------------------------------------- #
+def merge_steps_table(merges) -> str:
+    """Every merge of the Shannon-Fano construction, in the order it happened."""
+    head = ('<table class="freq"><thead><tr><th class="num">Step</th><th>Joins</th>'
+            '<th class="num">Weights</th><th class="num">New total</th></tr></thead><tbody>')
+    rows = []
+    for step in merges:
+        first = " ".join(symbol_glyph(symbol) for symbol in step.first_symbols)
+        second = " ".join(symbol_glyph(symbol) for symbol in step.second_symbols)
+        rows.append(
+            f'<tr><td class="num">{step.number}</td>'
+            f'<td class="sym joins">{first} + {second}</td>'
+            f'<td class="num">{step.first_weight} + {step.second_weight}</td>'
+            f'<td class="num">{step.total}</td></tr>')
+    return head + "".join(rows) + "</tbody></table>"
+
+
+def coefficient_row(values) -> str:
+    """A run of coefficients that wraps instead of running off the page."""
+    cells = []
+    for index, value in enumerate(values, start=1):
+        classes = ["coeff"]
+        if not int(value):
+            classes.append("zero")
+        if index % 8 == 0:
+            classes.append("sep")
+        cells.append(f'<span class="{" ".join(classes)}">{int(value)}</span>')
+    return f'<div class="coeffs">{"".join(cells)}</div>'
+
+
+def token_row(tokens) -> str:
+    """A short list of words (symbols, codes) laid out as chips that wrap."""
+    cells = "".join(f'<span class="token">{escape(str(token))}</span>' for token in tokens)
+    return f'<div class="tokens">{cells}</div>'
+
+
+def code_to_symbol_table(rows) -> str:
+    """The decoder's table: the code first, the symbol it stands for second."""
+    head = ('<table class="freq"><thead><tr><th>Code</th><th>Symbol</th>'
+            '<th class="num">Length</th><th class="num">p<sub>i</sub></th></tr></thead><tbody>')
+    body = "".join(
+        f'<tr><td class="code">{escape(code)}</td><td class="sym">{symbol_glyph(symbol)}</td>'
+        f'<td class="num">{len(code)}</td><td class="num">{probability:.4f}</td></tr>'
+        for code, symbol, probability in rows)
+    return head + body + "</tbody></table>"
+
+
+def decode_steps_table(rows) -> str:
+    """One row per codeword the decoder read: where it started, what it read, what it gave."""
+    head = ('<table class="freq"><thead><tr><th class="num">#</th><th class="num">From bit</th>'
+            '<th>Code read</th><th>Symbol</th><th>Text so far</th></tr></thead><tbody>')
+    body = "".join(
+        f'<tr><td class="num">{number}</td><td class="num">{start + 1}</td>'
+        f'<td class="code">{escape(code)}</td><td class="sym">{symbol_glyph(symbol)}</td>'
+        f'<td class="sym">{escape(text)}</td></tr>'
+        for number, start, code, symbol, text in rows)
+    return head + body + "</tbody></table>"
