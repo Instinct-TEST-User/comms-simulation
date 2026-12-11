@@ -436,8 +436,10 @@ def decode_grid_trace(payload_bits: str, metadata: dict, row: int, column: int,
                     pairs, q = _read_block_with_pairs(symbols)
                 except (ImageDecodeError, PrefixDecodeError):
                     damaged = 1
-                    note = ("The received payload stopped decoding part-way through, so the "
-                            "blocks after this point were never read.")
+                    note = (f"The payload carries errors the channel code did not remove, so the "
+                            f"run code stops at block {decoded + 1} of "
+                            f"{3 * block_rows * block_columns}. Every block after that point is "
+                            f"never read, and the picture keeps the damage.")
                     break
                 decoded += 1
                 dc_difference = int(q[0, 0])

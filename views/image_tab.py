@@ -299,6 +299,13 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
                            "run on the payload as sent, to show each stage of the receiver.")
             if decoded.damaged_blocks:
                 st.caption(decoded.note or "The payload did not decode completely.")
+                st.caption(
+                    f"Hamming left {result.correction.remaining_data_errors:,} data "
+                    f"bit{'' if result.correction.remaining_data_errors == 1 else 's'} wrong in "
+                    f"this run, out of {result.correction.data_errors_before:,} that arrived "
+                    f"wrong. One wrong bit in the run code desynchronises it, which is why it "
+                    f"stops there rather than reading rubbish. Run with zero noise, or a higher "
+                    f"Eb/N0, and every block is read.")
             luma = decoded.block(0)
             coded_luma = J.encode_block(luma.zigzag, component=0, previous_dc=luma.previous_dc)
             trace = J.decode_block_trace(coded_luma.bits, component=0,
