@@ -124,12 +124,12 @@ table.sf th, table.freq th {
   color: #5C6F76; padding: .35rem .45rem; border-bottom: 1px solid #B9C6C9; white-space: nowrap;
 }
 table.sf td, table.freq td {padding: .26rem .45rem; text-align: center; border-bottom: 1px solid #EDF1F1;}
-table.sf td.num, table.freq td.num {text-align: right; font-variant-numeric: tabular-nums;}
-table.sf th.num, table.freq th.num {text-align: right;}
+table.sf td.num, table.freq td.num {text-align: center; font-variant-numeric: tabular-nums;}
+table.sf th.num, table.freq th.num {text-align: center;}
 table.sf td.sym, table.freq td.sym {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem;
 }
-table.freq td.joins {white-space: normal; text-align: left; line-height: 1.6; min-width: 12rem;}
+table.freq td.joins {white-space: normal; text-align: center; line-height: 1.6; min-width: 12rem;}
 table.sf td.code, table.freq td.code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   letter-spacing: .08em; color: #10262E;

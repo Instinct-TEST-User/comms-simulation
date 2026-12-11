@@ -51,7 +51,7 @@ def huffman_symbol_table(trace) -> str:
             (f'<span class="mono">{step.amplitude or "none"}</span>', "code"),
             ("—" if step.coefficient is None else f"{step.coefficient:+d}", "num"),
             (step.explanation, "")])
-    return H.data_table(["Symbol", "Code read", "Kind", "Symbol", "Amplitude bits", "Value",
+    return H.data_table(["Entry", "Code read", "Kind", "Symbol", "Amplitude bits", "Value",
                          "What it stands for"], rows)
 
 

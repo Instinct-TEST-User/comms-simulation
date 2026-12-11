@@ -9,6 +9,7 @@ it only lays out values the engine computed.
 from __future__ import annotations
 
 import base64
+import re
 from html import escape
 from io import BytesIO
 from math import log2
@@ -478,36 +479,22 @@ def pairs_table(pairs, words, *, limit: int = 24) -> str:
     return head + "".join(rows) + tail + "</tbody></table>"
 
 
-def data_table(headers, rows, *, table_class: str = "freq", align=None) -> str:
-    """A plain table from (text, css class) cells, used for the Hamming stages.
+def data_table(headers, rows, *, table_class: str = "freq") -> str:
+    """A plain table from (text, css class) cells.
 
-    Each header carries the class of the cells below it, so a header sits over
-    the values it names: numeric columns right-aligned with a right-aligned
-    header, everything else centred with a centred header.
+    Every column is centred, heading and values together, so a heading sits
+    squarely over its own column instead of drifting to one side of the numbers
+    below it. A cell keeps its own style class (code, ok, bad).
     """
-    column_classes = []
-    for index in range(len(headers)):
-        css = "num" if index and align != "left" else ""
-        for row in rows:
-            if index < len(row):
-                cell = row[index]
-                css = cell[1] if isinstance(cell, tuple) else (
-                    "num" if index and align != "left" else "")
-                break
-        column_classes.append(css)
-    head = "".join(
-        f'<th{" class=\"num\"" if column_classes[index] == "num" else ""}>'
-        f'{escape(str(header))}</th>'
-        for index, header in enumerate(headers))
+    head = "".join(f"<th>{escape(str(header))}</th>" for header in headers)
     body = []
     for row in rows:
         cells = []
-        for index, cell in enumerate(row):
-            if isinstance(cell, tuple):
-                text, css = cell
-            else:
-                text, css = cell, "num" if index and align != "left" else ""
-            cells.append(f'<td class="{css}">{text}</td>')
+        for cell in row:
+            text, css = cell if isinstance(cell, tuple) else (cell, "")
+            # "num" only ever meant right-alignment, which the stylesheet now centres.
+            classes = " ".join(name for name in css.split() if name != "num")
+            cells.append(f'<td class="{classes}">{text}</td>')
         body.append("<tr>" + "".join(cells) + "</tr>")
     return (f'<table class="{table_class}"><thead><tr>{head}</tr></thead><tbody>'
             + "".join(body) + "</tbody></table>")

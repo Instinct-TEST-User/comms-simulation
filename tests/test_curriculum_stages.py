@@ -403,15 +403,20 @@ class TableAlignmentTests(unittest.TestCase):
         runs = H.pairs_table([(1, -25), (2, -1)], ["001", "11"])
         self.assertEqual(self._header_classes(runs), ["num", "num", "num", "", "num"])
 
-    def test_data_table_headers_take_the_class_of_their_cells(self):
+    def test_data_table_leaves_alignment_to_the_stylesheet(self):
         markup = H.data_table(
             ["Case", "Word", "Syndrome", "Verdict", "Data out"],
             [["no error", ("1011010", "code"), ("0", "num"), ("no error", "ok"),
               ("1010", "code")]])
-        self.assertEqual(self._header_classes(markup), ["", "", "num", "", ""])
+        # No column is pushed to one side: heading and values share the centre.
+        self.assertEqual(self._header_classes(markup), ["", "", "", "", ""])
 
-    def test_numeric_headers_are_right_aligned_in_the_stylesheet(self):
+    def test_every_table_centres_its_numbers(self):
         from pathlib import Path
 
         sheet = Path("theme.py").read_text()
-        self.assertIn("table.sf th.num, table.freq th.num {text-align: right;}", sheet)
+        self.assertIn("table.sf td.num, table.freq td.num {text-align: center; "
+                      "font-variant-numeric: tabular-nums;}", sheet)
+        self.assertIn("table.sf th.num, table.freq th.num {text-align: center;}", sheet)
+        self.assertNotIn("table.sf td.num, table.freq td.num {text-align: right", sheet)
+        self.assertNotIn("table.sf th.num, table.freq th.num {text-align: right", sheet)
