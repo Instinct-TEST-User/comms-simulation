@@ -131,6 +131,29 @@ class ImageCodecTests(unittest.TestCase):
                                 result.channels[min(y*8+7,h-1),min(x*8+7,w-1),component] - 128)
                 self.assertIsNone(next(pairs, None))
 
+    def test_deep_blocks_are_read_one_at_a_time(self):
+        # 12 rows of 100 blocks. The DC of a block used to be found by walking
+        # back through every block before it, so a block past the 1000th raised
+        # RecursionError; the block picker in the dashboard died around row 8.
+        rgb = np.random.default_rng(7).integers(256, size=(96, 800, 3), dtype=np.uint8)
+        result = codec.encode_image(rgb, 75)
+        columns = 100
+        for component in range(3):
+            transmitted = list(result.quantized_blocks(component))
+            self.assertEqual(len(transmitted), 1200)
+            for index in (0, 1, 799, 800, 1100, 1199):
+                row, column = divmod(index, columns)
+                stages = result.inspect_block(component, row, column)
+                np.testing.assert_array_equal(stages["quantized"], transmitted[index])
+                self.assertEqual(stages["dc"], int(transmitted[index][0, 0]))
+                self.assertEqual(stages["previous_dc"],
+                                 int(transmitted[index - 1][0, 0]) if index else 0)
+                self.assertEqual(stages["dc_difference"],
+                                 stages["dc"] - stages["previous_dc"])
+                trace = result.block_trace(component, row, column)
+                self.assertEqual(trace.previous_dc, stages["previous_dc"])
+                self.assertEqual(trace.bits, stages["bits"])
+
     def test_extreme_dc_and_determinism(self):
         rgb = np.zeros((8, 16, 3), np.uint8)
         rgb[:, 8:] = 255

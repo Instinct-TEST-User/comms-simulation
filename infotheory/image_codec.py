@@ -208,22 +208,43 @@ class EncodedImage:
     def level_shifted_channels(self):
         return self.channels - 128
 
+    def _block_arrays(self, component, row, column):
+        """Raw pixels, level-shifted block, table, transform and quantized values.
+
+        A block's transform depends only on its own pixels, never on the blocks
+        around it, so this can be reached from any block without walking the
+        ones before it.
+        """
+        height, width = self.channels.shape[:2]
+        if not (0 <= component < 3 and 0 <= row < (height+7)//8 and 0 <= column < (width+7)//8):
+            raise ValueError("Block coordinates outside image.")
+        plane = self.channels[row*8:row*8+8, column*8:column*8+8, component]
+        raw = np.pad(plane, ((0, 8-plane.shape[0]), (0, 8-plane.shape[1])), mode="edge")
+        block = raw - 128
+        table = self._table(component)
+        transformed = dct(block)
+        return raw, block, table, transformed, quantize(transformed, table)
+
     def quantized_block(self, component, row, column):
         """Return the quantized coefficients of one block."""
-        return self.inspect_block(component, row, column)["quantized"]
+        *_, quantized = self._block_arrays(component, row, column)
+        return quantized
 
     def _table(self, component):
         return np.array(self.metadata["quantization_tables"][int(component != 0)])
 
     def previous_dc(self, component, row, column):
-        """DC of the block before this one in transmission order, 0 for the first."""
-        height, width = self.channels.shape[:2]
-        columns = (width + 7) // 8
-        if column == 0 and row == 0:
-            return 0
-        if column == 0:
+        """DC of the block before this one in transmission order, 0 for the first.
+
+        The DC is read from that block's own quantized coefficients, so one step
+        back is all this needs: a deep block costs the same as the first one.
+        """
+        columns = (self.channels.shape[1] + 7) // 8
+        if column:
+            return int(self.quantized_block(component, row, column - 1)[0, 0])
+        if row:
             return int(self.quantized_block(component, row - 1, columns - 1)[0, 0])
-        return int(self.quantized_block(component, row, column - 1)[0, 0])
+        return 0
 
     def quantized_blocks(self, component):
         """Yield the quantised 8x8 blocks of one component in transmission order.
@@ -242,15 +263,7 @@ class EncodedImage:
 
     def inspect_block(self, component, row, column) -> dict:
         """Return forward and inverse stages for one block on demand."""
-        height, width = self.channels.shape[:2]
-        if not (0 <= component < 3 and 0 <= row < (height+7)//8 and 0 <= column < (width+7)//8):
-            raise ValueError("Block coordinates outside image.")
-        plane = self.channels[row*8:row*8+8, column*8:column*8+8, component]
-        raw = np.pad(plane, ((0, 8-plane.shape[0]), (0, 8-plane.shape[1])), mode="edge")
-        block = raw - 128
-        table = self._table(component)
-        transformed = dct(block)
-        q = quantize(transformed, table)
+        raw, block, table, transformed, q = self._block_arrays(component, row, column)
         dc = int(q[0, 0])
         previous = self.previous_dc(component, row, column)
         runs = list(_runs_from_values(_differential_values(q, previous)))
