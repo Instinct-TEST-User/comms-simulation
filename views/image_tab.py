@@ -6,7 +6,12 @@ import numpy as np
 import streamlit as st
 
 from infotheory import jpeg_entropy as J
-from infotheory.image_codec import decode_grid_trace, image_quality
+from infotheory.image_codec import (
+    decode_grid_trace,
+    dequantize,
+    grid_from_zigzag,
+    image_quality,
+)
 from views import common
 from views import html as H
 
@@ -29,6 +34,45 @@ def _component_columns(traces):
     if len(traces) == 1:
         return [(st.container(), traces[0])]
     return [(column, trace) for column, trace in zip(st.columns(len(traces)), traces)]
+
+
+def huffman_symbol_table(trace) -> str:
+    """Every symbol of one block, with the code it was read from."""
+    rows = [["DC", (f'<span class="mono">{trace.dc_code}</span>', "code"),
+             ("SIZE", "code"), (f"({trace.dc_size})", "code"),
+             (f'<span class="mono">{trace.dc_amplitude or "none"}</span>', "code"),
+             (f"{trace.dc_difference:+d}", "num"), ("the DC difference", "")]]
+    for step in trace.steps:
+        rows.append([
+            (f"AC {step.number}", "code"),
+            (f'<span class="mono">{step.code}</span>', "code"),
+            ("RUN, SIZE" if step.label != "EOB" else "EOB", "code"),
+            (f"({step.run}, {step.size})" if step.label != "EOB" else "end", "code"),
+            (f'<span class="mono">{step.amplitude or "none"}</span>', "code"),
+            ("—" if step.coefficient is None else f"{step.coefficient:+d}", "num"),
+            (step.explanation, "")])
+    return H.data_table(["Symbol", "Code read", "Kind", "Symbol", "Amplitude bits", "Value",
+                         "What it stands for"], rows)
+
+
+def ac_run_table(trace) -> str:
+    """The AC symbols of one block, expanded the way a JPEG decoder expands them."""
+    rows = []
+    for step in trace.steps:
+        if step.label == "EOB":
+            rows.append([(str(step.number), "num"), ("—", "num"), ("—", "num"), ("—", "code"),
+                         (f"{step.zeros} zeros", "num"),
+                         ("end of block: every remaining AC position is zero", "")])
+        elif step.label == "ZRL":
+            rows.append([(str(step.number), "num"), (str(step.run), "num"), (str(step.size), "num"),
+                         ("—", "code"), ("16 zeros", "num"),
+                         ("ZRL: sixteen zeros in a row, none of them written out", "")])
+        else:
+            rows.append([(str(step.number), "num"), (str(step.run), "num"), (str(step.size), "num"),
+                         (f'<span class="mono">{step.amplitude}</span>', "code"),
+                         (f"{step.coefficient:+d}", "num"), (step.explanation, "")])
+    return H.data_table(["Symbol number", "RUN", "SIZE", "Amplitude bits",
+                         "Recovered coefficient", "Explanation"], rows)
 
 
 def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) -> None:
@@ -256,32 +300,61 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
             if decoded.damaged_blocks:
                 st.caption(decoded.note or "The payload did not decode completely.")
             luma = decoded.block(0)
+            coded_luma = J.encode_block(luma.zigzag, component=0, previous_dc=luma.previous_dc)
+            trace = J.decode_block_trace(coded_luma.bits, component=0,
+                                         previous_dc=luma.previous_dc)
 
-            st.markdown("**1. Huffman decoding**")
-            st.caption(f"The bits are read until {len(luma.pairs)} run symbols are recovered.")
-            st.html(H.data_table(
-                ["#", "Run", "Coefficient"],
-                [[str(index + 1), str(run), str(value)]
-                 for index, (run, value) in enumerate(luma.pairs)]))
-            st.caption("This is the run-pair code the payload uses, which the JPEG entropy "
-                       "section above codes the standard way.")
+            for component in components:
+                luma_part = decoded.block(component)
+                coded_part = J.encode_block(luma_part.zigzag, component=component,
+                                            previous_dc=luma_part.previous_dc)
+                part_trace = J.decode_block_trace(coded_part.bits, component=component,
+                                                  previous_dc=luma_part.previous_dc)
+                st.markdown(f"**{COMPONENTS[component]} block {chosen}**")
+                st.markdown("**1. Huffman decoding**")
+                st.caption(
+                    "The bits of this block's standard JPEG stream are read with the standard "
+                    f"{'luminance' if component == 0 else 'chrominance'} tables, one code at a "
+                    "time. The first code gives the DC size, and every "
+                    "code after it is an AC symbol naming a run of zeros and how many amplitude bits "
+                    "follow it. Nothing is expanded yet: this step only turns bits into symbols.")
+                st.html(huffman_symbol_table(part_trace))
+                st.caption(f"{part_trace.bit_count} bits for this block, {part_trace.symbol_count} symbols: one "
+                           "DC symbol and the AC symbols up to the end of block.")
 
-            st.markdown("**2. Run-length decoding**")
-            st.code(" ".join(map(str, luma.zigzag)), language=None)
-            st.caption("The runs are expanded back into the 64 values in zigzag order.")
+                st.markdown("**2. DC differential decoding**")
+                predictor_rows = []
+                for part_component, label in enumerate(COMPONENTS):
+                    part = decoded.block(part_component)
+                    predictor_rows.append([(label, ""),
+                                           (f"{part.previous_dc}", "num"),
+                                           (f"{part.dc_difference:+d}", "num"),
+                                           (f"{part.dc}", "num")])
+                st.html(H.data_table(
+                    ["Component", "Previous DC", "Difference received", "DC recovered"],
+                    predictor_rows))
+                st.caption(
+                    "Current DC = previous DC + received difference. Each component keeps its own "
+                    "predictor, all three start at zero at the beginning of the scan, and a block only "
+                    "moves its own component's predictor on. The AC coefficients take no part in this "
+                    "step: the DC coefficient is recovered before any run is expanded.")
 
-            st.markdown("**3. DC differential decoding**")
-            common.metric_row((
-                ("Previous DC", f"{luma.previous_dc}"),
-                ("Difference received", f"{luma.dc_difference:+d}"),
-                ("DC recovered", f"{luma.dc}"),
-            ))
-            st.caption("The difference is added to the previous block's DC. The decoder keeps "
-                       "one running DC per plane.")
+                st.markdown("**3. AC run-length decoding**")
+                st.caption(
+                    "Each AC symbol is expanded in the 63 positions that follow the DC coefficient. "
+                    "RUN zeros come first, then one coefficient whose size and sign come from the "
+                    "amplitude bits. ZRL fills 16 zeros and EOB fills everything that is left.")
+                st.html(ac_run_table(part_trace))
 
             st.markdown("**4. Reverse zigzag**")
-            H.grid_block(luma.quantized, title="Coefficients back in the 8×8 grid",
-                         digits=0, highlight=(0, 0))
+            H.grid_block(grid_from_zigzag(trace.zigzag),
+                         title="Coefficients back in the 8x8 grid", digits=0, highlight=(0, 0))
+            st.caption("The 64 values come back in zigzag order: the DC coefficient first, then "
+                       "the AC positions diagonally out to the corner. The DC is the top-left cell.")
+            if tuple(int(value) for value in luma.zigzag) != trace.zigzag:
+                st.caption("The payload as received does not decode to these coefficients, so the "
+                           "grids below follow what arrived while the steps above follow the block "
+                           "as it was sent.")
 
             st.markdown("**5. Dequantisation**")
             H.grid_block(luma.dequantized, title="Coefficient × quantisation matrix", digits=0,
@@ -312,6 +385,46 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
                 error = np.abs(decoded.rgb.astype(int) - original_block.astype(int))
                 H.grid_block(error.max(axis=2), title="Largest channel difference", digits=0,
                              small=True)
+
+            st.markdown("**The worked example from the sheet**")
+            example = J.decode_block_trace("110100000010011010", component=0, previous_dc=0)
+            st.caption(
+                "The same decoder, run on the 18-bit stream 11010000 00100110 10: DC code 110 "
+                "gives SIZE 5 and the amplitude 10000 gives +16, then two AC codes 00 give two "
+                "coefficients of +1, and the end-of-block code 1010 fills the rest with zeros.")
+            st.html(huffman_symbol_table(example))
+            st.html(ac_run_table(example))
+            st.html(H.coefficient_row(example.zigzag))
+            st.caption("The 64 coefficients in zigzag order: 16, 1, 1, then 61 zeros.")
+            grid = grid_from_zigzag(example.zigzag)
+            example_table = np.array([[16, 11, 10, 16, 24, 40, 51, 61],
+                                      [12, 12, 14, 19, 26, 58, 60, 55],
+                                      [14, 13, 16, 24, 40, 57, 69, 56],
+                                      [14, 17, 22, 29, 51, 87, 80, 62],
+                                      [18, 22, 37, 56, 68, 109, 103, 77],
+                                      [24, 35, 55, 64, 81, 104, 113, 92],
+                                      [49, 64, 78, 87, 103, 121, 120, 101],
+                                      [72, 92, 95, 98, 112, 100, 103, 99]])
+            panels = st.columns(2)
+            with panels[0]:
+                H.grid_block(grid, title="Reverse zigzag: the 8x8 matrix", digits=0,
+                             highlight=(0, 0))
+            with panels[1]:
+                H.grid_block(dequantize(grid, example_table),
+                             title="Dequantised with the standard luminance table", digits=0,
+                             highlight=(0, 0))
+            common.metric_row((
+                ("DC recovered", f"{example.dc}"),
+                ("AC coefficients", "2"),
+                ("Zeros filled by EOB", f"{example.steps[-1].zeros}"),
+                ("Coefficients", f"{len(example.zigzag)}"),
+            ))
+            st.caption(
+                f"Dequantised: (0,0) 16 × 16 = {int(dequantize(grid, example_table)[0, 0])}, "
+                f"(0,1) 1 × 11 = {int(dequantize(grid, example_table)[0, 1])}, "
+                f"(1,0) 1 × 12 = {int(dequantize(grid, example_table)[1, 0])}, and every other "
+                "coefficient stays zero. The rest of the chain below runs on the image's own "
+                "blocks.")
 
     # 17. reconstruction
     with st.container(key="image_reconstruction"):

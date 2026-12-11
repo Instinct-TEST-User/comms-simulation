@@ -141,9 +141,13 @@ def render(original: str, result, *, algorithm_key: str) -> None:
         with st.container(key="text_huffman"):
             st.subheader("Huffman coding")
             st.caption(
-                "Merge the two smallest probabilities, write the merged total at the junction, and "
-                "repeat until one node holds everything. The upper branch is 0 and the lower branch "
-                "is 1, so each symbol's codeword is read from the root back to its leaf.")
+                "Write the symbols in one column, most probable at the top. Merge the two smallest "
+                "probabilities, write the merged total at the junction, and repeat until one node "
+                "holds everything. The upper branch is 0 and the lower branch is 1, so each codeword "
+                "is read back from the final 1 to its symbol. When two entries have the same "
+                "probability the lower row is taken first, and a merged total is written above an "
+                "entry of the same value; of two equal entries the one already in the column keeps "
+                "the 0 branch.")
             if huffman_tree is None:
                 st.caption("The message is empty, so there is no tree to draw.")
             else:

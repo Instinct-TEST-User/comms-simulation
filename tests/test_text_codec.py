@@ -114,11 +114,16 @@ class TextCodecTests(unittest.TestCase):
 
     def test_equal_frequencies_are_order_independent_for_unicode(self):
         original = "\u0628AB\u0627"
-        expected = {"A": "00", "B": "01", "\u0627": "10", "\u0628": "11"}
+        expected = {
+            "shannon-fano": {"A": "00", "B": "01", "\u0627": "10", "\u0628": "11"},
+            # Huffman takes the lower of two equal rows first, so the two symbols
+            # that sort last are the pair merged first and they take the 0 side.
+            "huffman": {"\u0627": "00", "\u0628": "01", "A": "10", "B": "11"},
+        }
         for algorithm in ALGORITHMS:
             with self.subTest(algorithm=algorithm):
-                self.assertEqual(encode_text(original, algorithm).codebook, expected)
-                self.assertEqual(encode_text(original[::-1], algorithm).codebook, expected)
+                self.assertEqual(encode_text(original, algorithm).codebook, expected[algorithm])
+                self.assertEqual(encode_text(original[::-1], algorithm).codebook, expected[algorithm])
 
     def test_empty_text_has_no_coding_metrics(self):
         for algorithm in ALGORITHMS:

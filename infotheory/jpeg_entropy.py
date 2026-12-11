@@ -278,6 +278,98 @@ class BlockEntropy:
 
 
 @dataclass(frozen=True, slots=True)
+class AcDecodeStep:
+    """One AC symbol as the decoder read it, with the positions it filled."""
+
+    number: int
+    code: str
+    symbol: int
+    run: int
+    size: int
+    amplitude: str
+    coefficient: int | None
+    zeros: int
+    explanation: str
+
+    @property
+    def label(self) -> str:
+        """How the dashboard writes this symbol."""
+        return symbol_text(self.symbol)
+
+
+@dataclass(frozen=True, slots=True)
+class BlockDecodeTrace:
+    """The standard decoding of one block: the DC difference, then every AC symbol."""
+
+    component: int
+    dc_code: str
+    dc_size: int
+    dc_amplitude: str
+    dc_difference: int
+    previous_dc: int
+    dc: int
+    steps: tuple[AcDecodeStep, ...]
+    zigzag: tuple[int, ...]
+    bit_count: int
+
+    @property
+    def symbol_count(self) -> int:
+        """How many symbols the block needed, DC included."""
+        return 1 + len(self.steps)
+
+
+def decode_block_trace(bits: str, *, component: int = 0,
+                       previous_dc: int = 0) -> BlockDecodeTrace:
+    """Decode one block the way a baseline JPEG decoder does, symbol by symbol.
+
+    Huffman decoding yields the DC size and then the AC run/size symbols. The DC
+    amplitude is a difference, added to the predictor for this component; each AC
+    symbol is expanded into the coefficients it stands for, with ZRL filling 16
+    zeros and EOB filling everything that is left.
+    """
+    reader = _Reader(bits, component=component)
+    start = reader.position
+    dc_size, dc_code = reader.dc_symbol()
+    if dc_size:
+        dc_amplitude = reader.take(dc_size)
+        difference = amplitude_value(dc_amplitude)
+    else:
+        dc_amplitude, difference = "", 0
+    coefficients = [previous_dc + difference]
+    steps: list[AcDecodeStep] = []
+    while len(coefficients) < 64:
+        symbol, code = reader.ac_symbol_with_code()
+        run, size = symbol >> 4, symbol & 0x0F
+        if symbol == EOB:
+            zeros = 64 - len(coefficients)
+            steps.append(AcDecodeStep(len(steps) + 1, code, symbol, 0, 0, "", None, zeros,
+                                      f"end of block: the last {zeros} positions are zero"))
+            coefficients.extend([0] * zeros)
+            break
+        if size == 0:
+            if run != MAX_RUN:
+                raise EntropyCodingError("An AC symbol with size zero must be ZRL.")
+            if len(coefficients) + 16 > 64:
+                raise EntropyCodingError("A zero run crosses the end of the block.")
+            steps.append(AcDecodeStep(len(steps) + 1, code, symbol, MAX_RUN, 0, "", None, 16,
+                                      "16 zeros, none of them written out (ZRL)"))
+            coefficients.extend([0] * 16)
+            continue
+        if len(coefficients) + run > 63:
+            raise EntropyCodingError("A zero run crosses the end of the block.")
+        amplitude = reader.take(size)
+        value = amplitude_value(amplitude)
+        coefficients.extend([0] * run)
+        coefficients.append(value)
+        steps.append(AcDecodeStep(
+            len(steps) + 1, code, symbol, run, size, amplitude, value, run,
+            "no zeros before it" if run == 0 else f"{run} zeros before it"))
+    return BlockDecodeTrace(reader.component, dc_code, dc_size, dc_amplitude, difference,
+                            previous_dc, coefficients[0], tuple(steps), tuple(coefficients),
+                            reader.position - start)
+
+
+@dataclass(frozen=True, slots=True)
 class DecodedBlock:
     """What the decoder read back out of the bit stream for one block."""
 
@@ -370,12 +462,24 @@ class _Reader:
         return chunk
 
     def _symbol(self, lookup: dict[str, int], name: str) -> int:
+        return self._symbol_with_code(lookup, name)[0]
+
+    def _symbol_with_code(self, lookup: dict[str, int], name: str) -> tuple[int, str]:
+        """Read one Huffman code and return the symbol with the code it came from."""
         word = ""
         for _ in range(16):
             word += self.take(1)
             if word in lookup:
-                return lookup[word]
+                return lookup[word], word
         raise EntropyCodingError(f"The bit stream does not start with a {name} code.")
+
+    def dc_symbol(self) -> tuple[int, str]:
+        """Read the DC size symbol and the code it came from."""
+        return self._symbol_with_code(self._dc_by_code, "DC")
+
+    def ac_symbol_with_code(self) -> tuple[int, str]:
+        """Read one AC symbol and the code it came from."""
+        return self._symbol_with_code(self._ac_by_code, "AC")
 
     def dc_difference(self) -> int:
         """Read the DC SIZE symbol and the difference it carries."""

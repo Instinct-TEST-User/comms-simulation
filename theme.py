@@ -186,6 +186,7 @@ table.grid.small td {padding: .1rem .2rem; min-width: 1.4rem; text-align: center
 .huff .wire {position: absolute; background: #9FB3B8;}
 .huff .wire.h {height: 1px;}
 .huff .wire.v {width: 1px;}
+.huff .wire.v.dashed {background: none; border-left: 1px dashed #9FB3B8; width: 0;}
 .huff .leaf {
   position: absolute; text-align: right; font-size: .72rem; color: #3C5560;
   white-space: nowrap; line-height: 1.35;

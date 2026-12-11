@@ -226,7 +226,7 @@ def channel_section(result, *, key_prefix: str) -> None:
 # --------------------------------------------------------------------------- #
 # Hamming decoding
 # --------------------------------------------------------------------------- #
-def _block_rows(transmitted: str, received: str, *, wanted: int = 10, mode: str = "7,4"):
+def _block_rows(transmitted: str, received: str, *, wanted: int | None = None, mode: str = "7,4"):
     """Pair each received block with what was sent and what the receiver concluded."""
     width = block_width(mode)
     count = min(len(transmitted), len(received)) // width
@@ -242,9 +242,26 @@ def _block_rows(transmitted: str, received: str, *, wanted: int = 10, mode: str 
         decoded = decode_block(got[:7]) if width == 7 else None
         rows.append([index, sent, got, layout, layout.flagged_region, decoded, extended])
         shown += 1
-        if shown >= wanted:
+        if wanted is not None and shown >= wanted:
             break
     return rows
+
+
+def block_number_list(numbers, *, total: int | None = None) -> str:
+    """Block numbers as a compact list, with runs written as ranges."""
+    ordered = list(numbers)
+    if not ordered:
+        return "none"
+    parts, start, previous = [], ordered[0], ordered[0]
+    for number in ordered[1:] + [None]:
+        if number is not None and number == previous + 1:
+            previous = number
+            continue
+        parts.append(str(start) if start == previous else f"{start}-{previous}")
+        if number is not None:
+            start = previous = number
+    text = ", ".join(parts)
+    return text + " …" if total is not None and total > len(ordered) else text
 
 
 def _first_flagged_block(hamming) -> int:
@@ -283,21 +300,38 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
            "parity is one error and is corrected, and a nonzero syndrome with even total parity "
            "cannot be one error, so the block is reported as more than one error and left alone."))
 
+    channel = result.coded.channel
     metric_row((
-        ("Data errors before", f"{correction.data_errors_before:,}"),
-        ("Corrected data bits", f"{correction.corrected_data_bits:,}"),
-        ("Remaining data errors", f"{correction.remaining_data_errors:,}"),
-        ("New data errors", f"{correction.newly_introduced_data_errors:,}"),
+        ("Total channel errors", f"{channel.error_count:,}"),
+        ("Data bits corrected", f"{correction.corrected_data_bits:,}"),
+        ("Data errors still wrong", f"{correction.remaining_data_errors:,}"),
+        ("Data bits made worse", f"{correction.newly_introduced_data_errors:,}"),
     ))
+    st.caption(
+        f"{channel.error_count:,} channel errors = {correction.data_errors_before:,} on data bits "
+        f"+ {correction.parity_bit_errors:,} on parity bits. Of the data bits that arrived wrong, "
+        f"{correction.corrected_data_bits:,} were corrected and "
+        f"{correction.newly_introduced_data_errors:,} were made worse, so "
+        f"{correction.remaining_data_errors:,} are still wrong: "
+        f"{correction.data_errors_before:,} − {correction.corrected_data_bits:,} + "
+        f"{correction.newly_introduced_data_errors:,} = {correction.remaining_data_errors:,}. "
+        "A bit made worse is one the channel left right and the decoder flipped. "
+        + ("With (8,4) a block that carries two errors is proved and left alone, so this count "
+           "stays zero unless a block holds three errors or more."
+           if extended else
+           "(7,4) cannot tell one error from two, so a block with two errors sends the decoder "
+           "to a third bit, and that flip is what makes a right bit wrong."))
 
     st.markdown("**Blocks by how many channel errors they carried**")
     st.caption("This is the sender's own count of what the channel did to each code word, so it "
                "shows what the code had to deal with, not only what it noticed.")
     rows = [[("One error in the block", ""),
-             (f"{correction.blocks_with_one_error:,}", "num"),
+             (f"{block_number_list(correction.one_error_block_numbers, total=correction.blocks_with_one_error)}"
+              f" · {correction.blocks_with_one_error:,} blocks", "num"),
              ("correctable", "ok")],
             [("More than one error in the block", ""),
-             (f"{correction.blocks_with_multiple_errors:,}", "num"),
+             (f"{block_number_list(correction.multiple_error_block_numbers, total=correction.blocks_with_multiple_errors)}"
+              f" · {correction.blocks_with_multiple_errors:,} blocks", "num"),
              ("detected and left uncorrected" if extended else "not detectable, so it miscorrects",
               "ok" if extended else "bad")]]
     if extended:
@@ -393,15 +427,24 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
                    ["Block", "Received", "Red", "Green", "Blue", "Region named",
                     "Corrected word", "Data bits", "Matches sent"])
         st.html(H.data_table(headers, table))
-        st.caption(f"Showing {len(flagged_rows)} of {total_blocks:,} blocks.")
+        st.caption(f"All {len(flagged_rows):,} blocks whose circles disagree are listed.")
 
     st.markdown("**Corrected bit stream**")
     sender = source_bits_of(result)
     differences = tuple(index for index, (a, b) in enumerate(zip(sender, corrected)) if a != b)
-    bit_summary(corrected, marked=differences, limit=240,
+    bit_summary(corrected, marked=differences, limit=None,
                 note=f"{len(corrected):,} data bits after correction · "
-                     f"{len(differences):,} differ from what the sender encoded · showing the "
-                     f"first {min(len(corrected), 240)}. These bits go to the source decoder.")
+                     f"{len(differences):,} differ from what the sender encoded. "
+                     "These bits go to the source decoder.")
+
+    st.markdown(f"**Hamming correction · {correction.status}**")
+    detail = (f"{channel.error_count:,} channel errors: {correction.corrected_data_bits:,} data "
+              f"bits corrected, {correction.newly_introduced_data_errors:,} made worse, "
+              f"{correction.remaining_data_errors:,} still wrong.")
+    if correction.detected_uncorrectable_blocks:
+        detail += (f" {correction.detected_uncorrectable_blocks:,} blocks were proved to hold "
+                   "more than one error and were left uncorrected.")
+    st.caption(detail)
 
 
 # --------------------------------------------------------------------------- #
@@ -545,13 +588,6 @@ def deferred_section(result, *, key_prefix: str) -> None:
                "last two columns show what each one ends up with.")
 
     correction = result.correction
-    st.markdown(f"**Hamming correction · {correction.status}**")
-    detail = f"Parity bit errors: {correction.parity_bit_errors:,}."
-    if correction.detected_uncorrectable_blocks:
-        detail += (f" {correction.detected_uncorrectable_blocks:,} blocks were proved to hold "
-                   "two errors and were left uncorrected.")
-    st.caption(detail)
-
     with st.expander("AWGN · error positions"):
         wave = result.coded.channel
         count = len(wave.noisy_symbols)

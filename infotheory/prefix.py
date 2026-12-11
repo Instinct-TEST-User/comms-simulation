@@ -107,18 +107,19 @@ def build_huffman_tree[Symbol](
         (symbol, symbol if symbol_order_key is None else symbol_order_key(symbol))
         for symbol in frequencies
     ]
-    heap: list[tuple[int, int, int, HuffmanNode[Symbol]]] = []
+    heap: list[tuple[int, int, HuffmanNode[Symbol]]] = []
     try:
         ordered_symbols.sort(key=lambda entry: entry[1])
-        rank = 0
         previous_key = ordered_symbols[0][1]
-        for creation_order, (symbol, key) in enumerate(ordered_symbols):
-            if creation_order and key != previous_key:
+        for index, (symbol, key) in enumerate(ordered_symbols):
+            if index and key != previous_key:
                 if not previous_key < key:
                     raise TypeError("Distinct ordering values must be strictly ordered.")
-                rank += 1
-            heap.append((frequencies[symbol], rank, creation_order,
-                         HuffmanNode(frequencies[symbol], creation_order, symbol)))
+            # Place 0 is the top of the column and the last row is the bottom, so
+            # of two entries with the same probability the lower one is taken
+            # first, which is the rule the lecture sheet uses.
+            heap.append((frequencies[symbol], -index,
+                         HuffmanNode(frequencies[symbol], index, symbol)))
             previous_key = key
     except TypeError as error:
         if symbol_order_key is None:
@@ -131,21 +132,32 @@ def build_huffman_tree[Symbol](
     leaf_count = len(heap)
     creation_order = leaf_count
     while len(heap) > 1:
-        first_count, first_rank, _, first = heappop(heap)
-        second_count, second_rank, _, second = heappop(heap)
-        # The larger subtree takes the 0 edge; on a tie the first popped does.
-        zero, one = (first, second) if first_count == second_count else (second, first)
+        first_count, first_place, first = heappop(heap)
+        second_count, second_place, second = heappop(heap)
+        # The larger subtree takes the 0 edge. On an equal pair the older entry
+        # takes it: an original symbol keeps 0 against a merged total of the
+        # same weight, two symbols give it to the upper row, and two merged
+        # totals give it to the earlier merge.
+        if first_count > second_count:
+            zero, one = first, second
+        elif second_count > first_count:
+            zero, one = second, first
+        elif first.is_leaf != second.is_leaf:
+            zero, one = (first, second) if first.is_leaf else (second, first)
+        elif first.is_leaf:
+            zero, one = second, first
+        else:
+            zero, one = first, second
         # The newly merged probability goes above any existing probability of
-        # the same value, as the lectures put it, so it is popped last among
-        # equals: its rank is above every leaf's and grows with each merge.
+        # the same value, as the lectures put it, so it is taken last among
+        # equals: its place is above every leaf's and grows with each merge.
         heappush(heap, (
             first_count + second_count,
-            leaf_count + creation_order,
-            creation_order,
+            creation_order - leaf_count + 1,
             HuffmanNode(first_count + second_count, creation_order, None, zero, one),
         ))
         creation_order += 1
-    return heap[0][3]
+    return heap[0][2]
 
 
 def codebook_from_tree[Symbol](root: HuffmanNode[Symbol]) -> dict[Symbol, str]:
@@ -175,11 +187,13 @@ def build_huffman_codebook[Symbol](
     """Build a codebook from positive integer counts.
 
     Use natural symbol order by default. For symbols without a natural order,
-    supply a key that returns mutually orderable values. Merge by frequency,
-    smallest subtree key, then node creation order. Create leaves with equal
-    keys in input mapping order. Assign 0 to the larger subtree, and keep the
-    first child popped on 0 when the two counts are equal. An empty alphabet
-    yields an empty codebook and a singleton uses codeword 0.
+    supply a key that returns mutually orderable values. Write the column from
+    the most to the least frequent symbol, and take the two lowest entries, so
+    of two entries with the same probability the lower one comes first. The
+    merged total is written above any existing entry of the same value. Assign
+    0 to the entry that sits higher of the two, which is the larger subtree and,
+    on an equal pair, the upper row. An empty alphabet yields an empty codebook
+    and a singleton uses codeword 0.
     """
     root = build_huffman_tree(frequencies, symbol_order_key=symbol_order_key)
     return {} if root is None else codebook_from_tree(root)

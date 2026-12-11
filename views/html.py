@@ -230,38 +230,42 @@ GAP = 82
 LABEL_WIDTH = 168
 
 
-def _place(root, row: int = ROW):
-    """Give every node a drawing position: leaves on the left, root on the right.
+def _place(root, row: int = ROW, leaf_order=None):
+    """Give every node a drawing position: symbols on the left, merges to the right.
 
-    Two merges can fall on the same point when their children sit at the same
-    heights, so a merge that would land on an occupied spot is moved down and
-    to the right until it is clear. Nothing is ever drawn on top of anything
-    else, which is what keeps each junction's two branches readable.
+    ``leaf_order`` fixes the order of the symbol column, which the dashboard
+    takes from the frequency table so the drawing reads like the written
+    column: most probable at the top. Two merges can fall on the same point when
+    their children sit at the same heights, so a merge that would land on an
+    occupied spot is moved down and to the right until it is clear. Nothing is
+    ever drawn on top of anything else, which keeps each junction readable.
     """
-    leaves = _leaves_in_order(root)
+    leaves = _leaves_in_order(root) if leaf_order is None else list(leaf_order)
 
     position = {}
     for index, node in enumerate(leaves):
         position[id(node)] = (0.0, float(index * row))
 
-    taken: list[tuple[float, float]] = []
-
-    def clashes(x: float, y: float) -> bool:
-        return any(abs(x - other_x) < 46 and abs(y - other_y) < 24
-                   for other_x, other_y in taken)
-
-    for node in sorted((item for item in _internal(root)), key=lambda item: item.order):
+    # One merge per column, in the order the merges happen: two brackets can
+    # then never share a column, however close their midpoints are.
+    for step, node in enumerate(sorted(_internal(root), key=lambda item: item.order), start=1):
         zero, one = node.children()
-        x = max(position[id(zero)][0], position[id(one)][0]) + GAP
+        x = step * GAP
         y = (position[id(zero)][1] + position[id(one)][1]) / 2
-        for _ in range(40):
-            if not clashes(x, y):
-                break
-            x += 26
-            y += row / 2
-        taken.append((x, y))
         position[id(node)] = (x, y)
     return leaves, position
+
+
+def _all_leaves(root):
+    """Every leaf of the tree, in no particular order."""
+    pending, found = [root], []
+    while pending:
+        node = pending.pop()
+        if node.is_leaf:
+            found.append(node)
+        else:
+            pending.extend(child for child in node.children() if child is not None)
+    return found
 
 
 def _leaves_in_order(root):
@@ -294,13 +298,16 @@ def _internal(root):
 
 
 def huffman_tree_html(root, counts: dict[str, int], total: int, *, row: int = ROW) -> str:
-    """Draw the merge diagram: probabilities on the left, merges to the right.
+    """Draw the merge table the way the written solutions draw it.
 
-    The layout follows lecture 6-7 slide 20: leaves sit in one column, each
-    merge sits to the right of both of its children with the merged total
-    written at the junction, and the upper branch of every merge carries 0 and
-    the lower branch 1. The leaves are ordered by the tree itself, so a merge's
-    two children are always neighbours and no wire crosses another.
+    The symbols sit in one column on the left with their probabilities, most
+    probable at the top, one row each. Each merge is a bracket to the right of
+    the two rows it joins: a horizontal from each row, the 0 on the upper row
+    and the 1 on the lower, the two joined by a vertical, and the merged total
+    written at the junction. A merged total becomes a row of its own, so a later
+    merge reaches it with another horizontal, and the vertical join is dashed
+    whenever a merged total feeds a later merge, which is how a codeword is read
+    back from the final 1 to the symbols.
     """
     if root.is_leaf:
         probability = counts[root.symbol] / total
@@ -308,7 +315,8 @@ def huffman_tree_html(root, counts: dict[str, int], total: int, *, row: int = RO
                 f'{symbol_glyph(root.symbol)}</span> p = {probability:.4f}</span>'
                 f'<span class="bits">0</span></div>')
 
-    leaves, position = _place(root, row)
+    column = sorted(_all_leaves(root), key=lambda node: (-counts[node.symbol], node.symbol))
+    leaves, position = _place(root, row, leaf_order=column)
     top = 16
     width = position[id(root)][0] + 120
     lowest = max([position[id(node)][1] for node in leaves]
@@ -340,7 +348,8 @@ def huffman_tree_html(root, counts: dict[str, int], total: int, *, row: int = RO
                          f'width:{junction - child_x}px"></span>')
             parts.append(f'<span class="bits" style="left:{px(junction) - 22}px;'
                          f'top:{child_y - 9}px">{bit}</span>')
-        parts.append(f'<span class="wire v" style="left:{px(junction)}px;top:{min(ys)}px;'
+        parts.append(f'<span class="wire v{" dashed" if not (zero.is_leaf and one.is_leaf) else ""}" '
+                     f'style="left:{px(junction)}px;top:{min(ys)}px;'
                      f'height:{max(ys) - min(ys)}px"></span>')
         parts.append(f'<span class="wire h" style="left:{px(junction)}px;top:{y + top}px;'
                      f'width:{x - junction}px"></span>')

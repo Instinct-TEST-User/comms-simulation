@@ -5,7 +5,8 @@ import unittest
 import numpy as np
 
 from infotheory import jpeg_entropy as J
-from infotheory.image_codec import encode_image
+from infotheory.image_codec import (dequantize, encode_image, grid_from_zigzag,
+                                    quantization_tables)
 
 
 def _block(dc=0, **coefficients):
@@ -161,6 +162,73 @@ class ImageCoefficientTests(unittest.TestCase):
         blocks = self._zigzag(encoded, 0, 3, 4)
         coded = J.encode_component(blocks, component=0)
         self.assertLess(len(coded.bits), len(blocks) * 64 * 8)
+
+
+class SheetDecodingExampleTests(unittest.TestCase):
+    """The worked example on the sheet: 11010000 00100110 10, decoded step by step."""
+
+    BITS = "110100000010011010"
+
+    def setUp(self):
+        self.trace = J.decode_block_trace(self.BITS, component=0, previous_dc=0)
+
+    def test_huffman_decoding_gives_the_dc_symbol_and_its_amplitude(self):
+        self.assertEqual((self.trace.dc_code, self.trace.dc_size, self.trace.dc_amplitude),
+                         ("110", 5, "10000"))
+
+    def test_dc_differential_decoding(self):
+        self.assertEqual((self.trace.previous_dc, self.trace.dc_difference, self.trace.dc),
+                         (0, 16, 16))
+
+    def test_ac_run_length_symbols(self):
+        self.assertEqual([(step.label, step.run, step.size, step.amplitude, step.coefficient)
+                          for step in self.trace.steps],
+                         [("(0, 1)", 0, 1, "1", 1), ("(0, 1)", 0, 1, "1", 1),
+                          ("EOB", 0, 0, "", None)])
+        self.assertEqual([step.code for step in self.trace.steps], ["00", "00", "1010"])
+
+    def test_eob_fills_the_remaining_sixty_one_positions(self):
+        self.assertEqual(self.trace.steps[-1].zeros, 61)
+        self.assertEqual(len(self.trace.zigzag), 64)
+        self.assertEqual(self.trace.zigzag[:6], (16, 1, 1, 0, 0, 0))
+        self.assertEqual(sum(1 for value in self.trace.zigzag if value), 3)
+        self.assertEqual(self.trace.bit_count, 18)
+
+    def test_reverse_zigzag_puts_the_coefficients_in_the_expected_cells(self):
+        grid = grid_from_zigzag(self.trace.zigzag)
+        self.assertEqual((grid[0, 0], grid[0, 1], grid[1, 0]), (16, 1, 1))
+        self.assertEqual(int(np.count_nonzero(grid)), 3)
+
+    def test_dequantisation_gives_256_11_and_12(self):
+        grid = grid_from_zigzag(self.trace.zigzag)
+        table = quantization_tables(50)[0]
+        values = dequantize(grid, table)
+        self.assertEqual((values[0, 0], values[0, 1], values[1, 0]), (256.0, 11.0, 12.0))
+        self.assertEqual(int(np.count_nonzero(values)), 3)
+
+    def test_zrl_fills_sixteen_zeros(self):
+        values = [4] + [0] * 16 + [2] + [0] * 46
+        block = J.encode_block(values, component=0, previous_dc=0)
+        trace = J.decode_block_trace(block.bits, component=0, previous_dc=0)
+        self.assertEqual(trace.zigzag, tuple(values))
+        self.assertEqual([step.label for step in trace.steps], ["ZRL", "(0, 2)", "EOB"])
+        self.assertEqual(trace.steps[0].zeros, 16)
+
+    def test_the_trace_decoder_agrees_with_the_encoder_block_by_block(self):
+        encoded = encode_image(np.array([[[10, 200, 30], [40, 50, 60]]] * 4, dtype=np.uint8), 50)
+        for component in (0, 1):
+            previous = 0
+            for index, values in enumerate(J.zigzag_blocks(encoded.quantized_blocks(component))):
+                if index > 5:
+                    break
+                block = J.encode_block(values, component=component, previous_dc=previous)
+                trace = J.decode_block_trace(block.bits, component=component,
+                                             previous_dc=previous)
+                self.assertEqual(trace.zigzag, tuple(int(v) for v in block.zigzag))
+                self.assertEqual(trace.dc, block.dc)
+                self.assertEqual(trace.dc_difference, block.dc_difference)
+                self.assertEqual(trace.bit_count, len(block.bits))
+                previous = block.dc
 
 
 if __name__ == "__main__":

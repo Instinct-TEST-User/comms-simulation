@@ -8,6 +8,8 @@ from infotheory.prefix import (
     DEFAULT_PREFIX_LIMITS,
     PrefixLimits,
     build_huffman_codebook,
+    build_huffman_tree,
+    merge_order,
     decode_prefix,
     iter_decode_prefix,
     validate_prefix_codebook,
@@ -64,6 +66,25 @@ class HuffmanTests(unittest.TestCase):
         entropy = -sum((c / total) * log2(c / total) for c in frequencies.values())
         self.assertAlmostEqual(entropy, 2.12193, places=5)
         self.assertAlmostEqual(entropy / average * 100, 96.4513, places=4)
+
+    def test_the_sheet_problem_the_partner_sent(self):
+        """X1 .30, X3 .25, X5 .25, X2 .15, X4 .05, worked on his handwritten sheet."""
+        frequencies = {"X1": 6, "X3": 5, "X5": 5, "X2": 3, "X4": 1}
+        codebook = build_huffman_codebook(frequencies)
+        self.assertEqual(codebook,
+                         {"X1": "00", "X3": "01", "X5": "10", "X2": "110", "X4": "111"})
+        validate_prefix_codebook(codebook)
+        root = build_huffman_tree(frequencies)
+        # X4 + X2 = 0.20, that with X5 = 0.45, X1 + X3 = 0.55, then 0.45 + 0.55.
+        self.assertEqual([node.weight for node in merge_order(root)], [4, 9, 11, 20])
+        total = sum(frequencies.values())
+        average = sum(len(codebook[s]) * c for s, c in frequencies.items()) / total
+        self.assertAlmostEqual(average, 2.2, places=9)
+
+    def test_the_lower_of_two_equal_rows_is_taken_first(self):
+        """Two equal probabilities are taken from the bottom of the column up."""
+        self.assertEqual(build_huffman_codebook({"a": 1, "b": 1, "c": 1, "d": 1}),
+                         {"c": "00", "d": "01", "a": "10", "b": "11"})
 
     def test_rejects_non_orderable_symbols_without_suitable_key(self):
         frequencies = {object(): 1, object(): 2}

@@ -111,6 +111,15 @@ def _restore_dc(block, previous_dc: int) -> int:
     return dc
 
 
+def grid_from_zigzag(values):
+    """Place 64 zigzag-ordered coefficients back into their 8x8 grid."""
+    if len(values) != 64:
+        raise ImageDecodeError("A block holds 64 coefficients in zigzag order.")
+    block = np.empty((8, 8), dtype=np.int16)
+    block[_Z] = [int(value) for value in values]
+    return block
+
+
 def _read_block(symbols):
     """Expand maximal runs without crossing a block boundary and undo zigzag."""
     values = []
