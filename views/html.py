@@ -479,22 +479,48 @@ def pairs_table(pairs, words, *, limit: int = 24) -> str:
     return head + "".join(rows) + tail + "</tbody></table>"
 
 
+def _reads_as_prose(text) -> bool:
+    """Whether a cell holds a sentence rather than a value.
+
+    A heading over a sentence has to sit at the same end of the column as the
+    sentence does, so these columns are left-aligned, heading included.
+    """
+    plain = re.sub(r"<[^>]+>", "", str(text)).strip()
+    return len(plain.split()) >= 3 or len(plain) > 24
+
+
+def _cells_of(row):
+    return [cell if isinstance(cell, tuple) else (cell, "") for cell in row]
+
+
 def data_table(headers, rows, *, table_class: str = "freq") -> str:
     """A plain table from (text, css class) cells.
 
-    Every column is centred, heading and values together, so a heading sits
-    squarely over its own column instead of drifting to one side of the numbers
-    below it. A cell keeps its own style class (code, ok, bad).
+    Every column is aligned one way, heading and values together: a number
+    column is centred, a column of sentences is left-aligned, so no heading
+    drifts away from the values it names. A cell keeps its own style class
+    (code, ok, bad).
     """
-    head = "".join(f"<th>{escape(str(header))}</th>" for header in headers)
+    prose = [False] * len(headers)
+    for row in rows:
+        for index, (text, css) in enumerate(_cells_of(row)):
+            if index >= len(prose) or {"code", "sym"} & set(css.split()):
+                continue
+            if _reads_as_prose(text):
+                prose[index] = True
+
+    head = "".join(
+        f'<th{" class=\"prose\"" if prose[index] else ""}>{escape(str(header))}</th>'
+        for index, header in enumerate(headers))
     body = []
     for row in rows:
         cells = []
-        for cell in row:
-            text, css = cell if isinstance(cell, tuple) else (cell, "")
+        for index, (text, css) in enumerate(_cells_of(row)):
             # "num" only ever meant right-alignment, which the stylesheet now centres.
-            classes = " ".join(name for name in css.split() if name != "num")
-            cells.append(f'<td class="{classes}">{text}</td>')
+            classes = [name for name in css.split() if name != "num"]
+            if index < len(prose) and prose[index]:
+                classes.append("prose")
+            cells.append(f'<td class="{" ".join(classes)}">{text}</td>')
         body.append("<tr>" + "".join(cells) + "</tr>")
     return (f'<table class="{table_class}"><thead><tr>{head}</tr></thead><tbody>'
             + "".join(body) + "</tbody></table>")
@@ -507,14 +533,16 @@ def _split_group_cell(symbols, weight: int, total: int) -> str:
     """One side of a division: its symbols, then its count and its probability."""
     glyphs = " ".join(symbol_glyph(symbol) for symbol in symbols)
     probability = weight / total if total else 0.0
-    return (f'<td class="sym joins">{glyphs} '
+    return (f'<td class="sym joins prose">{glyphs} '
             f'<span class="num">({weight} · {probability:.4f})</span></td>')
 
 
 def split_steps_table(splits, total: int) -> str:
     """Every division of the Shannon-Fano construction, in the order it happens."""
-    head = ('<table class="freq"><thead><tr><th class="num">Step</th><th>Group divided</th>'
-            '<th>Upper group, bit 0</th><th>Lower group, bit 1</th></tr></thead><tbody>')
+    head = ('<table class="freq"><thead><tr><th class="num">Step</th>'
+            '<th class="prose">Group divided</th>'
+            '<th class="prose">Upper group, bit 0</th>'
+            '<th class="prose">Lower group, bit 1</th></tr></thead><tbody>')
     rows = []
     for step in splits:
         rows.append(

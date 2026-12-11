@@ -129,7 +129,9 @@ table.sf th.num, table.freq th.num {text-align: center;}
 table.sf td.sym, table.freq td.sym {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem;
 }
-table.freq td.joins {white-space: normal; text-align: center; line-height: 1.6; min-width: 12rem;}
+table.sf td.prose, table.freq td.prose {text-align: left; white-space: normal; line-height: 1.6;}
+table.sf th.prose, table.freq th.prose {text-align: left;}
+table.freq td.joins {white-space: normal; text-align: left; line-height: 1.6; min-width: 12rem;}
 table.sf td.code, table.freq td.code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   letter-spacing: .08em; color: #10262E;

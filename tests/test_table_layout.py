@@ -18,8 +18,11 @@ def _headers(markup: str) -> list[str]:
 
 def _header_classes(markup: str) -> list[str]:
     head = re.search(r"<thead>(.*?)</thead>", markup, re.S)
-    return ["num" if 'class="num"' in tag else ""
-            for tag in re.findall(r"<th[^>]*>", head.group(1))]
+    found = []
+    for tag in re.findall(r"<th[^>]*>", head.group(1)):
+        attribute = re.search(r'class="([^"]*)"', tag)
+        found.append(attribute.group(1) if attribute else "")
+    return found
 
 
 def _column_classes(markup: str) -> list[list[str]]:
@@ -51,18 +54,23 @@ def _check(test, markup: str, name: str) -> None:
 
     for index, header in enumerate(headers):
         cells = columns[index] if index < len(columns) else []
-        numeric = [("num" in classes.split()) for classes in cells]
-        if header_classes[index] == "num":
-            test.assertTrue(all(numeric), f"{name}: '{header}' is a number header but a cell is not")
-        else:
-            test.assertFalse(any(numeric), f"{name}: '{header}' has a number cell")
-        # Every cell in a column shares the same alignment.
-        alignments = {"num" if "num" in classes.split() else "plain" for classes in cells}
+        for flag in ("num", "prose"):
+            carried = [flag in classes.split() for classes in cells]
+            if flag in header_classes[index].split():
+                test.assertTrue(all(carried),
+                                f"{name}: '{header}' is a {flag} heading but a cell is not")
+            else:
+                test.assertFalse(any(carried), f"{name}: '{header}' has a {flag} cell")
+        # Every cell in a column is aligned the same way.
+        alignments = {tuple(sorted(f for f in classes.split() if f in ("num", "prose")))
+                      for classes in cells}
         test.assertEqual(len(alignments), 1, f"{name}: '{header}' mixes alignments")
 
     stylesheet = (Path(__file__).resolve().parents[1] / "theme.py").read_text()
     test.assertIn("table.sf td.num, table.freq td.num {text-align: center;", stylesheet)
     test.assertIn("table.sf th.num, table.freq th.num {text-align: center;}", stylesheet)
+    test.assertIn("table.sf td.prose, table.freq td.prose {text-align: left;", stylesheet)
+    test.assertIn("table.sf th.prose, table.freq th.prose {text-align: left;}", stylesheet)
 
 
 class TableLayoutTests(unittest.TestCase):
@@ -111,6 +119,19 @@ class TableLayoutTests(unittest.TestCase):
                  ("not detectable, so it miscorrects", "bad")]]
         _check(self, H.data_table(["Kind of block", "Blocks", "What the code does"], rows),
                "blocks")
+
+    def test_prose_column_keeps_its_heading_over_its_text(self):
+        markup = H.data_table(
+            ["Entry", "Value", "What it stands for"],
+            [["DC", ("-21", "num"), "the DC difference"],
+             ["AC 1", ("-1", "num"), "1 zeros before it"]])
+        head = re.search(r"<thead>(.*?)</thead>", markup, re.S).group(1)
+        test = self
+        test.assertEqual(_header_classes(markup), ["", "", "prose"])
+        body = re.search(r"<tbody>(.*?)</tbody>", markup, re.S).group(1)
+        last_cells = [row.split("</td>")[-2] for row in re.findall(r"<tr>(.*?)</tr>", body, re.S)]
+        test.assertTrue(all('class="prose"' in cell for cell in last_cells))
+        test.assertIn("the DC difference", head + body)
 
     def test_comparison_table(self):
         rows = [["Original vs clean JPEG", ("6.2", "num"), ("40.1", "num")],

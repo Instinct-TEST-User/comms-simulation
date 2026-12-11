@@ -163,14 +163,14 @@ def render(original: str, result, *, algorithm_key: str) -> None:
         st.subheader("Encoded bit streams")
         fixed_bits = max(1, ceil(log2(len(counts)))) * len(original) if counts else 0
         bits = len(selected.encoded_bits)
-        rows = [{
-            "Code": selected_name,
-            "Bits": bits,
-            "Bits per symbol": f"{bits / len(original):.4f}" if original else "—",
-            f"Fixed {max(1, ceil(log2(len(counts)))) if counts else 1}-bit bits": fixed_bits,
-            "Saving": f"{100 * (1 - bits / fixed_bits):.2f}%" if fixed_bits else "—",
-        }]
-        st.dataframe(rows, hide_index=True)
+        width = max(1, ceil(log2(len(counts)))) if counts else 1
+        st.html(H.data_table(
+            ["Code", "Bits", "Bits per symbol", f"Fixed {width}-bit bits", "Saving"],
+            [[selected_name,
+              str(bits),
+              f"{bits / len(original):.4f}" if original else "—",
+              str(fixed_bits),
+              f"{100 * (1 - bits / fixed_bits):.2f}%" if fixed_bits else "—"]]))
         st.caption(f"The {selected_name} stream is the one Hamming encodes and the channel "
                    "carries.")
         st.markdown(f"**{selected_name} stream**")
