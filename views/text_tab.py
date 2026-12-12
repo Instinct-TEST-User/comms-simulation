@@ -154,7 +154,7 @@ def render(original: str, result, *, algorithm_key: str) -> None:
                 st.markdown("**The column the merge starts from, most probable first**")
                 st.html(H.huffman_column(counts, total))
                 merges = huffman_merges(counts)
-                limit = None if len(merges) <= 15 else 12
+                limit = None if len(counts) <= 24 else 12
                 st.markdown("**The merges, in order**")
                 st.html(f'<div class="tablewrap">'
                         f'{H.huffman_merge_table(merges, leaf_count=len(counts), total=total, limit=limit)}</div>')
