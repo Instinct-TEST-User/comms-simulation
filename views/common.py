@@ -36,7 +36,8 @@ def number(value, places: int = 4) -> str:
 TEXT_PREVIEW = 4096
 
 
-def text_output(value: str, *, name: str, reference: str | None = None) -> None:
+def text_output(value: str, *, name: str, reference: str | None = None,
+                key: str | None = None) -> None:
     """Show a recovered text, with the whole of it downloadable past the preview.
 
     Same behaviour as version 1.1: the panel shows the first 4,096 characters,
@@ -47,7 +48,7 @@ def text_output(value: str, *, name: str, reference: str | None = None) -> None:
         st.caption(f"Showing the first {TEXT_PREVIEW:,} characters.")
         st.download_button("Download full text", value.encode("utf-8"),
                            file_name=f"{name}.txt", mime="text/plain",
-                           key=f"download_{name}", on_click="ignore")
+                           key=key or f"download_{name}", on_click="ignore")
 
 
 def metric_row(items) -> None:
@@ -568,17 +569,17 @@ def extended_hamming_section(bits: str, *, key_prefix: str, mode: str = "8,4") -
 # --------------------------------------------------------------------------- #
 # source decoding and reconstruction
 # --------------------------------------------------------------------------- #
-def reconstruction_section(original, result, *, is_image: bool) -> None:
+def reconstruction_section(original, result, *, is_image: bool, key_prefix: str) -> None:
     """The three outputs side by side: original, uncorrected, corrected."""
     panels = (
         ("Original", original),
         ("Corrupted output - direct decoding, no correction", result.direct.reception.output),
         ("Corrected output - Hamming decoder", result.coded.reception.output),
     )
-    with st.container(key="recon_titles"):
+    with st.container(key=f"recon_titles_{key_prefix}"):
         for column, (title, _value) in zip(st.columns(3), panels):
             column.markdown(f"**{title}**")
-    with st.container(key="recon_bodies"):
+    with st.container(key=f"recon_bodies_{key_prefix}"):
         for index, (column, (title, value)) in enumerate(zip(st.columns(3), panels)):
             with column:
                 if index and value is None:
@@ -588,8 +589,9 @@ def reconstruction_section(original, result, *, is_image: bool) -> None:
                 elif value == "":
                     st.caption("Empty text")
                 else:
-                    text_output(value, name=("original", "direct", "corrected")[index],
-                                reference=None if index == 0 else original)
+                    label = ("original", "direct", "corrected")[index]
+                    text_output(value, name=label, reference=None if index == 0 else original,
+                                key=f"download_{key_prefix}_{label}")
 
 
 def deferred_section(result, *, key_prefix: str) -> None:

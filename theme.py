@@ -88,12 +88,12 @@ _CSS = """
 
 /* ---------- data ---------- */
 [data-testid="stDataFrame"] {border: 1px solid #E2E8E9; border-radius: 8px;}
-.st-key-recon_titles {margin-bottom: -.35rem;}
-.st-key-recon_titles p {
+[class*="st-key-recon_titles"] {margin-bottom: -.35rem;}
+[class*="st-key-recon_titles"] p {
   font-size: .72rem; font-weight: 700; letter-spacing: .1em;
   text-transform: uppercase; color: #5C6F76;
 }
-.st-key-recon_bodies [data-testid="stImage"] img {
+[class*="st-key-recon_bodies"] [data-testid="stImage"] img {
   box-sizing: border-box; border-radius: 4px; border: 1px solid #DCE3E4;
 }
 

@@ -436,7 +436,7 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
     # 17. reconstruction
     with st.container(key="image_reconstruction"):
         st.subheader("Reconstruction")
-        common.reconstruction_section(original_rgb, result, is_image=True)
+        common.reconstruction_section(original_rgb, result, is_image=True, key_prefix="image")
         if result.image_quality is not None:
             quality_rows = result.image_quality
             st.html(H.data_table(

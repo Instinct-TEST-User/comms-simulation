@@ -280,4 +280,4 @@ def render(original: str, result, *, algorithm_key: str) -> None:
     # 11. reconstruction
     with st.container(key="text_reconstruction"):
         st.subheader("Reconstruction")
-        common.reconstruction_section(original, result, is_image=False)
+        common.reconstruction_section(original, result, is_image=False, key_prefix="text")

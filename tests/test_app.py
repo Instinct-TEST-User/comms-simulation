@@ -198,6 +198,22 @@ class DashboardTests(unittest.TestCase):
         self.assertTrue(any("Discrete cosine transform" in item.value
                             for item in self.dashboard.subheader))
 
+    def test_a_text_run_then_an_image_run_share_one_session(self):
+        """Both tabs draw their reconstruction in one script run; the keys must not clash."""
+        message = "".join(f"line {index} of a message long enough to be cut short\n"
+                          for index in range(200))
+        self.dashboard.text_area[0].set_value(message)
+        self._zero_noise()
+        self._submit()
+        self.assertEqual(self.dashboard.session_state["simulation_mode"], "text")
+        data = _image_bytes(Image.new("RGB", (17, 9), (90, 50, 0)))
+        self._zero_noise("image")
+        self._image_uploader().upload("sample.png", data, "image/png")
+        self._submit("image")
+        self.assertEqual(self.dashboard.session_state["simulation_mode"], "image")
+        self.assertTrue(any("Reconstruction" in item.value
+                            for item in self.dashboard.subheader))
+
     def test_invalid_image_upload_displays_error(self):
         self._image_uploader().upload("invalid.png", b"invalid", "image/png")
         with patch.object(pipeline, "transmit_image") as transmit:
