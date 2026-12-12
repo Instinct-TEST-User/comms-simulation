@@ -393,46 +393,6 @@ def render(original_rgb: np.ndarray, result, *, quality: int, upload_size: int) 
                 H.grid_block(error.max(axis=2), title="Largest channel difference", digits=0,
                              small=True)
 
-            st.markdown("**The worked example from the sheet**")
-            example = J.decode_block_trace("110100000010011010", component=0, previous_dc=0)
-            st.caption(
-                "The same decoder, run on the 18-bit stream 11010000 00100110 10: DC code 110 "
-                "gives SIZE 5 and the amplitude 10000 gives +16, then two AC codes 00 give two "
-                "coefficients of +1, and the end-of-block code 1010 fills the rest with zeros.")
-            st.html(huffman_symbol_table(example))
-            st.html(ac_run_table(example))
-            st.html(H.coefficient_row(example.zigzag))
-            st.caption("The 64 coefficients in zigzag order: 16, 1, 1, then 61 zeros.")
-            grid = grid_from_zigzag(example.zigzag)
-            example_table = np.array([[16, 11, 10, 16, 24, 40, 51, 61],
-                                      [12, 12, 14, 19, 26, 58, 60, 55],
-                                      [14, 13, 16, 24, 40, 57, 69, 56],
-                                      [14, 17, 22, 29, 51, 87, 80, 62],
-                                      [18, 22, 37, 56, 68, 109, 103, 77],
-                                      [24, 35, 55, 64, 81, 104, 113, 92],
-                                      [49, 64, 78, 87, 103, 121, 120, 101],
-                                      [72, 92, 95, 98, 112, 100, 103, 99]])
-            panels = st.columns(2)
-            with panels[0]:
-                H.grid_block(grid, title="Reverse zigzag: the 8x8 matrix", digits=0,
-                             highlight=(0, 0))
-            with panels[1]:
-                H.grid_block(dequantize(grid, example_table),
-                             title="Dequantised with the standard luminance table", digits=0,
-                             highlight=(0, 0))
-            common.metric_row((
-                ("DC recovered", f"{example.dc}"),
-                ("AC coefficients", "2"),
-                ("Zeros filled by EOB", f"{example.steps[-1].zeros}"),
-                ("Coefficients", f"{len(example.zigzag)}"),
-            ))
-            st.caption(
-                f"Dequantised: (0,0) 16 × 16 = {int(dequantize(grid, example_table)[0, 0])}, "
-                f"(0,1) 1 × 11 = {int(dequantize(grid, example_table)[0, 1])}, "
-                f"(1,0) 1 × 12 = {int(dequantize(grid, example_table)[1, 0])}, and every other "
-                "coefficient stays zero. The rest of the chain below runs on the image's own "
-                "blocks.")
-
     # 17. reconstruction
     with st.container(key="image_reconstruction"):
         st.subheader("Reconstruction")
