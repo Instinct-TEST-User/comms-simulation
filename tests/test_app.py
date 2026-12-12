@@ -224,6 +224,7 @@ class DashboardTests(unittest.TestCase):
         # The corrupted output is shown plainly; no warning or error box appears.
         self.assertFalse(self.dashboard.error)
         self.assertFalse(self.dashboard.warning)
-        self.assertTrue(any("showing 0 (truncated)" in element.value for element in self.dashboard.markdown))
-        self.assertTrue(any("0 of " in element.value and "waveform samples" in element.value
-                            for element in self.dashboard.caption))
+        # The text tab ends with the reconstruction: the deferred diagnostics
+        # section was removed from it, so the damaged text is the last thing shown.
+        self.assertTrue(any("Recovered before correction" in element.value
+                            for element in self.dashboard.markdown))

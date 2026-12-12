@@ -141,7 +141,7 @@ class HuffmanTreeTests(unittest.TestCase):
     def test_lecture_tree_codewords(self):
         frequencies = {"a0": 50, "a1": 30, "a2": 15, "a3": 5}
         root = build_huffman_tree(frequencies)
-        self.assertEqual(codebook_from_tree(root), {"a0": "0", "a1": "10", "a2": "110", "a3": "111"})
+        self.assertEqual(codebook_from_tree(root), {"a0": "1", "a1": "00", "a2": "010", "a3": "011"})
         self.assertEqual(root.weight, 100)
         self.assertEqual([node.weight for node in merge_order(root)], [20, 50, 100])
 

@@ -7,7 +7,7 @@ from math import ceil, log2
 import streamlit as st
 
 from infotheory.hamming import encode_bits
-from infotheory.prefix import build_huffman_tree
+from infotheory.prefix import build_huffman_tree, huffman_merges
 from infotheory.text_codec import encode_text, shannon_fano_tree
 from views import common
 from views import html as H
@@ -151,9 +151,26 @@ def render(original: str, result, *, algorithm_key: str) -> None:
             if huffman_tree is None:
                 st.caption("The message is empty, so there is no tree to draw.")
             else:
+                st.markdown("**The column the merge starts from, most probable first**")
+                st.html(H.huffman_column(counts, total))
+                merges = huffman_merges(counts)
+                limit = None if len(merges) <= 15 else 12
+                st.markdown("**The merges, in order**")
+                st.html(f'<div class="tablewrap">'
+                        f'{H.huffman_merge_table(merges, leaf_count=len(counts), total=total, limit=limit)}</div>')
+                st.caption(
+                    "Each row merges the two entries at the bottom of the column, gives the "
+                    "larger of the two the upper branch (0) and the smaller the lower branch (1), "
+                    "and writes the new total above any entry that already holds the same "
+                    "probability. The last column is the whole column as it stands after that "
+                    "merge."
+                    + ("" if limit is None else
+                       f" Showing the first {limit} of {len(merges)} merges."))
+                st.markdown("**The tree, with the branch bits**")
                 leaves = sum(1 for _ in huffman_tree.leaves())
                 row = 30 if leaves <= 16 else 22 if leaves <= 28 else 16
                 st.html(H.huffman_tree_html(huffman_tree, counts, total, row=row))
+                st.markdown("**The codewords read off the tree**")
                 st.html(f'<div class="tablewrap">'
                         f'{H.huffman_code_table(huffman_tree, counts, total)}</div>')
                 _summary(huffman)
@@ -264,6 +281,3 @@ def render(original: str, result, *, algorithm_key: str) -> None:
     with st.container(key="text_reconstruction"):
         st.subheader("Reconstruction")
         common.reconstruction_section(original, result, is_image=False)
-
-    # 12. deferred
-    common.deferred_section(result, key_prefix="text")

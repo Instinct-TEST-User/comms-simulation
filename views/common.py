@@ -115,7 +115,7 @@ def hamming_encode_section(bits: str, *, key_prefix: str, label: str = "source b
     if blocks > shown:
         st.caption(f"Showing the first {shown} of {blocks:,} blocks.")
 
-    st.markdown("**The seven bits in their three circles**")
+    st.markdown("**The bits in their three circles**")
     choices = [f"Block {index + 1} · {bits[4 * index:4 * index + 4].ljust(4, '0')}"
                for index in range(min(blocks, 40))]
     chosen = st.selectbox("Circle diagram for", choices, key=f"{key_prefix}_encode_block",
@@ -124,7 +124,8 @@ def hamming_encode_section(bits: str, *, key_prefix: str, label: str = "source b
     data = bits[4 * position:4 * position + 4].ljust(4, "0")
     codeword = encode_block(data) if width == 7 else encode_block_extended(data)
     st.html(H.hamming_venn_html(
-        block_layout(codeword[:7]),
+        block_layout(codeword[:7]), codeword=codeword, parity_only=True,
+        overall=(int(codeword[7]) if width == 8 else None),
         title=f"Block {position + 1} · data {data} · code word {codeword}"))
     st.caption(
         "Each circle carries four bits and must be even. Four regions hold the data bits "
@@ -133,9 +134,9 @@ def hamming_encode_section(bits: str, *, key_prefix: str, label: str = "source b
            "covers the whole word."))
 
     st.markdown("**The encoded stream that enters the channel**")
-    bit_summary(encoding.encoded_bits, limit=168,
+    bit_summary(encoding.encoded_bits, limit=240,
                 note=f"{len(encoding.encoded_bits):,} bits · showing the first "
-                     f"{min(len(encoding.encoded_bits), 168)} · groups of eight are separated "
+                     f"{min(len(encoding.encoded_bits), 240)} · groups of eight are separated "
                      "only for reading, the channel sends one bit after another.")
 
 
@@ -226,6 +227,24 @@ def channel_section(result, *, key_prefix: str) -> None:
 # --------------------------------------------------------------------------- #
 # Hamming decoding
 # --------------------------------------------------------------------------- #
+# How many disagreeing blocks the receiver section lists before it stops.
+FLAGGED_BLOCKS_SHOWN = 30
+
+
+def _flagged_block_count(transmitted: str, received: str, *, mode: str = "7,4") -> int:
+    """How many received blocks the receiver flags, over the whole stream."""
+    width = block_width(mode)
+    count = min(len(transmitted), len(received)) // width
+    total = 0
+    for index in range(count):
+        got = received[width * index:width * index + width]
+        if width == 8:
+            total += bool(decode_block_extended(got).error_detected)
+        else:
+            total += bool(block_layout(got[:7]).odd_circles)
+    return total
+
+
 def _block_rows(transmitted: str, received: str, *, wanted: int | None = None, mode: str = "7,4"):
     """Pair each received block with what was sent and what the receiver concluded."""
     width = block_width(mode)
@@ -333,7 +352,7 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
              (f"{block_number_list(correction.multiple_error_block_numbers, total=correction.blocks_with_multiple_errors)}"
               f" · {correction.blocks_with_multiple_errors:,} blocks", "num"),
              ("detected and left uncorrected" if extended else "not detectable, so it miscorrects",
-              "ok" if extended else "bad")]]
+              "bad")]]
     if extended:
         rows.append([("Of those, proved and left alone", ""),
                      (f"{correction.detected_uncorrectable_blocks:,}", "num"),
@@ -372,7 +391,7 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
     channel_errors = sum(1 for a, b in zip(sent_word, got_word) if a != b)
 
     st.html(H.hamming_venn_html(
-        layout, title=f"Block {chosen + 1} as received · {got_word}",
+        layout, title=f"Block {chosen + 1} as received · {got_word}", codeword=got_word,
         flipped=flipped, overall=(got_word[7] if extended else None)))
     metric_row((
         ("Sent word", sent_word),
@@ -399,8 +418,9 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
                "was not one of the bits the channel changed, so the repair is wrong. ")
             + f"The data it reads out is {data_out} and the sender's data was {data_sent}.")
 
-    flagged_rows = _block_rows(transmitted, received, mode=mode)
+    flagged_rows = _block_rows(transmitted, received, wanted=FLAGGED_BLOCKS_SHOWN, mode=mode)
     if flagged_rows:
+        flagged_total = _flagged_block_count(transmitted, received, mode=mode)
         st.markdown("**The first blocks whose circles disagree**")
         table = []
         for index, sent, got, block, flagged, decoded, ext in flagged_rows:
@@ -427,7 +447,11 @@ def hamming_decode_section(result, *, key_prefix: str) -> None:
                    ["Block", "Received", "Red", "Green", "Blue", "Region named",
                     "Corrected word", "Data bits", "Matches sent"])
         st.html(H.data_table(headers, table))
-        st.caption(f"All {len(flagged_rows):,} blocks whose circles disagree are listed.")
+        st.caption(
+            f"All {flagged_total:,} blocks whose circles disagree are listed."
+            if len(flagged_rows) >= flagged_total else
+            f"Showing the first {len(flagged_rows):,} of {flagged_total:,} blocks whose circles "
+            "disagree.")
 
     st.markdown("**Corrected bit stream**")
     sender = source_bits_of(result)
@@ -565,7 +589,7 @@ def reconstruction_section(original, result, *, is_image: bool) -> None:
                     st.caption("Empty text")
                 else:
                     text_output(value, name=("original", "direct", "corrected")[index],
-                                reference=original if index == 0 else None)
+                                reference=None if index == 0 else original)
 
 
 def deferred_section(result, *, key_prefix: str) -> None:

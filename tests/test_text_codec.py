@@ -116,9 +116,10 @@ class TextCodecTests(unittest.TestCase):
         original = "\u0628AB\u0627"
         expected = {
             "shannon-fano": {"A": "00", "B": "01", "\u0627": "10", "\u0628": "11"},
-            # Huffman takes the lower of two equal rows first, so the two symbols
-            # that sort last are the pair merged first and they take the 0 side.
-            "huffman": {"\u0627": "00", "\u0628": "01", "A": "10", "B": "11"},
+            # Huffman merges the two equal rows at the bottom of the column and
+            # writes the new total above the two rows already at 0.25, so the
+            # merged pair is the first selected of the last merge and takes 0.
+            "huffman": {"A": "00", "B": "01", "\u0627": "10", "\u0628": "11"},
         }
         for algorithm in ALGORITHMS:
             with self.subTest(algorithm=algorithm):

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from heapq import heapify, heappop, heappush
 
 
 class PrefixDecodeError(ValueError):
@@ -87,77 +86,93 @@ class HuffmanNode[Symbol]:
             pending.append((node.zero, word + "0"))
 
 
-def build_huffman_tree[Symbol](
-    frequencies: Mapping[Symbol, int],
-    *,
-    symbol_order_key: Callable[[Symbol], object] | None = None,
-) -> HuffmanNode[Symbol] | None:
-    """Build the merge tree itself, with the same tie-breaking as the codebook.
+@dataclass(frozen=True, slots=True)
+class MergeStep[Symbol]:
+    """One merge of the list method, with the column it leaves behind."""
 
-    The dashboard draws this tree, so the tree and the codebook must agree:
-    every leaf's codeword is the path of zero/one edges from the root.
-    An empty alphabet yields None and a singleton yields a single leaf.
+    step: int
+    upper: HuffmanNode[Symbol]
+    lower: HuffmanNode[Symbol]
+    parent: HuffmanNode[Symbol]
+    column: tuple[HuffmanNode[Symbol], ...]
+
+
+def _build[Symbol](
+    frequencies: Mapping[Symbol, int],
+    symbol_order_key: Callable[[Symbol], object] | None,
+) -> tuple[HuffmanNode[Symbol] | None, list[MergeStep[Symbol]]]:
+    """Run the merge on a written-out column and keep every step.
+
+    The column is kept the way the course writes it: most probable at the top.
+    Every merge takes the two entries at the bottom, and the new total is
+    written above any entry that already holds the same probability, while the
+    entries already there keep their order. The larger of the two merged
+    entries takes the upper branch, which is 0, and the smaller takes the lower
+    branch, 1. When the two are equal the one that sits higher in the column is
+    the first selected, so it takes the upper branch.
     """
     if any(type(count) is not int or count <= 0 for count in frequencies.values()):
         raise ValueError("Frequencies must be positive integers.")
     if not frequencies:
-        return None
+        return None, []
 
-    ordered_symbols = [
-        (symbol, symbol if symbol_order_key is None else symbol_order_key(symbol))
-        for symbol in frequencies
-    ]
-    heap: list[tuple[int, int, HuffmanNode[Symbol]]] = []
+    key = (lambda symbol: symbol) if symbol_order_key is None else symbol_order_key
     try:
-        ordered_symbols.sort(key=lambda entry: entry[1])
-        previous_key = ordered_symbols[0][1]
-        for index, (symbol, key) in enumerate(ordered_symbols):
-            if index and key != previous_key:
-                if not previous_key < key:
-                    raise TypeError("Distinct ordering values must be strictly ordered.")
-            # Place 0 is the top of the column and the last row is the bottom, so
-            # of two entries with the same probability the lower one is taken
-            # first, which is the rule the lecture sheet uses.
-            heap.append((frequencies[symbol], -index,
-                         HuffmanNode(frequencies[symbol], index, symbol)))
-            previous_key = key
+        by_symbol = sorted(frequencies, key=key)
+        keys = [key(symbol) for symbol in by_symbol]
+        for earlier, later in zip(keys, keys[1:]):
+            # Two different symbols must have a strict order, or the column
+            # they are written in would depend on dictionary order.
+            if earlier != later and not earlier < later:
+                raise TypeError("symbol ordering is not strict")
     except TypeError as error:
         if symbol_order_key is None:
             raise TypeError(
                 "Huffman symbols must be mutually orderable. Supply symbol_order_key."
             ) from error
         raise TypeError("symbol_order_key must return mutually orderable values.") from error
+    # Sorting on the probability alone is stable, so equal probabilities keep
+    # the symbol order they were listed in.
+    ordered = sorted(by_symbol, key=lambda symbol: -frequencies[symbol])
 
-    heapify(heap)
-    leaf_count = len(heap)
-    creation_order = leaf_count
-    while len(heap) > 1:
-        first_count, first_place, first = heappop(heap)
-        second_count, second_place, second = heappop(heap)
-        # The larger subtree takes the 0 edge. On an equal pair the older entry
-        # takes it: an original symbol keeps 0 against a merged total of the
-        # same weight, two symbols give it to the upper row, and two merged
-        # totals give it to the earlier merge.
-        if first_count > second_count:
-            zero, one = first, second
-        elif second_count > first_count:
-            zero, one = second, first
-        elif first.is_leaf != second.is_leaf:
-            zero, one = (first, second) if first.is_leaf else (second, first)
-        elif first.is_leaf:
-            zero, one = second, first
-        else:
-            zero, one = first, second
-        # The newly merged probability goes above any existing probability of
-        # the same value, as the lectures put it, so it is taken last among
-        # equals: its place is above every leaf's and grows with each merge.
-        heappush(heap, (
-            first_count + second_count,
-            creation_order - leaf_count + 1,
-            HuffmanNode(first_count + second_count, creation_order, None, zero, one),
-        ))
+    column = [HuffmanNode(frequencies[symbol], index, symbol)
+              for index, symbol in enumerate(ordered)]
+    steps: list[MergeStep[Symbol]] = []
+    creation_order = len(column)
+    while len(column) > 1:
+        lower, upper = column[-1], column[-2]
+        parent = HuffmanNode(upper.weight + lower.weight, creation_order, None, upper, lower)
         creation_order += 1
-    return heap[0][2]
+        del column[-2:]
+        place = 0
+        while place < len(column) and column[place].weight > parent.weight:
+            place += 1
+        column.insert(place, parent)
+        steps.append(MergeStep(len(steps) + 1, upper, lower, parent, tuple(column)))
+    return column[0], steps
+
+
+def build_huffman_tree[Symbol](
+    frequencies: Mapping[Symbol, int],
+    *,
+    symbol_order_key: Callable[[Symbol], object] | None = None,
+) -> HuffmanNode[Symbol] | None:
+    """Build the merge tree itself, with the same rule as the codebook.
+
+    The dashboard draws this tree, so the tree and the codebook must agree:
+    every leaf's codeword is the path of zero/one edges from the root.
+    An empty alphabet yields None and a singleton yields a single leaf.
+    """
+    return _build(frequencies, symbol_order_key)[0]
+
+
+def huffman_merges[Symbol](
+    frequencies: Mapping[Symbol, int],
+    *,
+    symbol_order_key: Callable[[Symbol], object] | None = None,
+) -> list[MergeStep[Symbol]]:
+    """The merges in order, each with the column as it stands after the merge."""
+    return _build(frequencies, symbol_order_key)[1]
 
 
 def codebook_from_tree[Symbol](root: HuffmanNode[Symbol]) -> dict[Symbol, str]:

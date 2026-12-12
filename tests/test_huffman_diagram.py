@@ -41,7 +41,7 @@ class HuffmanDiagramTests(unittest.TestCase):
         total = sum(frequencies.values())
         average = sum(len(codebook[s]) * c for s, c in frequencies.items()) / total
         self.assertAlmostEqual(average, 2.0, places=6)
-        self.assertEqual(codebook["D"], "0")
+        self.assertEqual(codebook["D"], "1")
 
 
 class SheetDrawingTests(unittest.TestCase):

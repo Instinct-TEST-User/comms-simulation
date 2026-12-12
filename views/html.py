@@ -210,6 +210,53 @@ def frequency_table(rows) -> str:
     return head + body + "</tbody></table>"
 
 
+def _node_name(node, leaf_count: int) -> str:
+    """A leaf by its symbol, a merged node by the number of its merge."""
+    if node.is_leaf:
+        return symbol_glyph(node.symbol)
+    return f"merge {node.order - leaf_count + 1}"
+
+
+def huffman_column(counts: dict[str, int], total: int) -> str:
+    """The column the merge starts from: every symbol, most probable first."""
+    ordered = sorted(counts, key=lambda symbol: (-counts[symbol], symbol))
+    parts = " · ".join(f"{symbol_glyph(symbol)} {counts[symbol] / total:.4f}"
+                       for symbol in ordered)
+    return f'<p class="vennlegend mono" dir="auto">{parts}</p>'
+
+
+def huffman_merge_table(steps, *, leaf_count: int, total: int,
+                        limit: int | None = None) -> str:
+    """The course's merging table: the two selected entries and the column after.
+
+    ``steps`` are the merge records of ``infotheory.prefix.huffman_merges``, so
+    every name, probability and column in the table is the one the builder used.
+    """
+    head = ('<table class="freq merge"><colgroup><col style="width:7%"><col style="width:13%">'
+            '<col style="width:13%"><col style="width:13%"><col style="width:8%">'
+            '<col style="width:46%"></colgroup>'
+            '<thead><tr><th class="num">Step</th><th>First selected</th>'
+            '<th>Second selected</th><th>New node</th><th class="num">p</th>'
+            '<th>The column after the merge, most probable first</th></tr></thead><tbody>')
+    shown = steps if limit is None else steps[:limit]
+    rows = []
+    for step in shown:
+        column = " · ".join(f"{_node_name(node, leaf_count)} {node.weight / total:.4f}"
+                            for node in step.column)
+        rows.append(
+            f'<tr><td class="num">{step.step}</td>'
+            f'<td>{_node_name(step.upper, leaf_count)}</td>'
+            f'<td>{_node_name(step.lower, leaf_count)}</td>'
+            f'<td>{_node_name(step.parent, leaf_count)}</td>'
+            f'<td class="num">{step.parent.weight / total:.4f}</td>'
+            f'<td class="code" dir="auto">{column}</td></tr>')
+    tail = ""
+    if limit is not None and len(steps) > limit:
+        tail = (f'<tr><td colspan="6" class="gridnote">{len(steps) - limit} more merges '
+                'follow the same rule.</td></tr>')
+    return head + "".join(rows) + tail + "</tbody></table>"
+
+
 def huffman_code_table(root, counts: dict[str, int], total: int) -> str:
     """Symbol, probability, code word and length, beside the tree."""
     head = ('<table class="freq"><thead><tr><th>Symbol</th><th class="num">p<sub>i</sub></th>'
@@ -388,12 +435,16 @@ OX, OY = 196.0, 158.0
 
 
 def hamming_venn_html(layout, *, title: str | None = None, flipped: int | None = None,
-                      overall: int | None = None) -> str:
+                      overall: int | None = None, codeword: str | None = None,
+                      parity_only: bool = False) -> str:
     """Draw the three overlapping circles with the seven bit values inside.
 
     ``flipped`` is the one-based position the receiver changed; that bit is
     drawn in red. ``overall`` is the eighth bit of the extended code, drawn
-    beside the circles because it covers the whole word.
+    beside the circles because it covers the whole word, and ``codeword`` is the
+    whole word printed beside the drawing, all eight bits when the code is
+    (8,4). ``parity_only`` replaces the receiver's verdict and parity legend
+    with the parity bits the encoder added, which is what the encoder shows.
     """
     from infotheory.hamming import REGION_BY_KEY
 
@@ -430,18 +481,32 @@ def hamming_venn_html(layout, *, title: str | None = None, flipped: int | None =
         parts.append(f'<span class="cname" style="left:{x + OX}px;top:{y + OY + 40}px">'
                      f'total parity</span>')
 
-    legend = " · ".join(
-        f'<span class="{circle}">{circle}: parity {"ERROR" if layout.parities[circle] else "OK"}</span>'
-        for circle in ("red", "green", "blue"))
     heading = f'<p class="gridtitle">{escape(title)}</p>' if title else ""
-    verdict = ("no circle is odd, so the receiver reads no error"
-               if flagged is None
-               else f"the odd circles name the bit shared by {REGION_NAMES[flagged.key]}")
+    if parity_only:
+        added = [("p1", layout.parity_bits["red"]), ("p2", layout.parity_bits["green"]),
+                 ("p4", layout.parity_bits["blue"])]
+        if overall is not None:
+            added.append(("p8", overall))
+        bits = " · ".join(f"{name} {value}" for name, value in added)
+        side = ('<p class="vennlegend">The parity bits the encoder added</p>'
+                f'<p class="vennlegend mono">{escape(bits)}</p>')
+    else:
+        legend = " · ".join(
+            f'<span class="{circle}">{circle}: parity '
+            f'{"ERROR" if layout.parities[circle] else "OK"}</span>'
+            for circle in ("red", "green", "blue"))
+        verdict = ("no circle is odd, so the receiver reads no error"
+                   if flagged is None
+                   else f"the odd circles name the bit shared by {REGION_NAMES[flagged.key]}")
+        side = (f'<p class="verdict">{escape(verdict)}</p>'
+                f'<p class="vennlegend">{legend}</p>')
+    # The encoder panel holds the parity bits alone: the code word it produced is
+    # in the heading above the drawing, all eight bits of it.
+    word = "" if parity_only else (
+        f'<p class="vennlegend mono">{escape(layout.codeword if codeword is None else codeword)}</p>')
     return (heading
             + f'<div class="vennwrap"><div class="venn">{"".join(parts)}</div>'
-            + f'<div class="vennside"><p class="verdict">{escape(verdict)}</p>'
-            + f'<p class="vennlegend">{legend}</p>'
-            + f'<p class="vennlegend mono">{escape(layout.codeword)}</p></div></div>')
+            + f'<div class="vennside">{side}{word}</div></div>')
 
 
 def zigzag_grid() -> str:
